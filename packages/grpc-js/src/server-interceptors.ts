@@ -891,6 +891,13 @@ export class BaseServerInterceptingCall
     try {
       response = this.serializeMessage(message);
     } catch (e) {
+      /* The client only sees an INTERNAL status, so log the error with its
+       * stack trace to make the failure visible on the server. */
+      logging.log(
+        LogVerbosity.ERROR,
+        'Error serializing response for ' + this.handler.path + ':',
+        e
+      );
       this.sendStatus({
         code: Status.INTERNAL,
         details: `Error serializing response: ${getErrorMessage(e)}`,
