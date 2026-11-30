@@ -163,7 +163,7 @@ export class WeightedRoundRobinLoadBalancingConfig implements TypedLoadBalancing
   }
 }
 
-interface WeightedPicker {
+export interface WeightedPicker {
   endpointName: string;
   picker: Picker;
   weight: number;
@@ -178,7 +178,7 @@ interface QueueEntry {
 
 type MetricsHandler = (loadReport: OrcaLoadReport__Output, endpointName: string) => void;
 
-class WeightedRoundRobinPicker implements Picker {
+export class WeightedRoundRobinPicker implements Picker {
   private queue: PriorityQueue<QueueEntry> = new PriorityQueue((a, b) => a.deadline < b.deadline);
   constructor(children: WeightedPicker[], private readonly metricsHandler: MetricsHandler | null) {
     const positiveWeight = children.filter(picker => picker.weight > 0);
@@ -193,7 +193,7 @@ class WeightedRoundRobinPicker implements Picker {
       averageWeight = weightSum / positiveWeight.length;
     }
     for (const child of children) {
-      const period = child.weight > 0 ? 1 / child.weight : averageWeight;
+      const period = child.weight > 0 ? 1 / child.weight : 1 / averageWeight;
       this.queue.push({
         endpointName: child.endpointName,
         picker: child.picker,
