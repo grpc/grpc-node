@@ -22,7 +22,12 @@ import * as grpc from '../src';
 import { loadProtoFile } from './common';
 import { EchoServiceClient } from './generated/EchoService';
 import { ProtoGrpcType } from './generated/echo_service'
-import { WeightedRoundRobinLoadBalancingConfig } from '../src/load-balancer-weighted-round-robin';
+import {
+  WeightedPicker,
+  WeightedRoundRobinLoadBalancingConfig,
+  WeightedRoundRobinPicker,
+} from '../src/load-balancer-weighted-round-robin';
+import { PickArgs, PickResult, PickResultType } from '../src/picker';
 
 const protoFile = path.join(__dirname, 'fixtures', 'echo_service.proto');
 const EchoService = (loadProtoFile(protoFile) as unknown as ProtoGrpcType).EchoService;
@@ -142,6 +147,38 @@ function asyncTimeout(delay: number): Promise<void> {
   });
 }
 
+function countPickerSelections(
+  weights: number[],
+  totalPicks: number
+): number[] {
+  const counts = new Array<number>(weights.length).fill(0);
+  const children: WeightedPicker[] = weights.map((weight, index) => ({
+    endpointName: `endpoint-${index}`,
+    weight,
+    picker: {
+      pick(): PickResult {
+        counts[index] += 1;
+        return {
+          pickResultType: PickResultType.COMPLETE,
+          subchannel: null,
+          status: null,
+          onCallStarted: null,
+          onCallEnded: null,
+        };
+      },
+    },
+  }));
+  const picker = new WeightedRoundRobinPicker(children, () => {});
+  const pickArgs: PickArgs = {
+    metadata: new grpc.Metadata(),
+    extraPickInfo: {},
+  };
+  for (let i = 0; i < totalPicks; i++) {
+    picker.pick(pickArgs);
+  }
+  return counts;
+}
+
 describe('Weighted round robin LB policy', function () {
   this.timeout(process.platform === 'win32' ? 10000 : 5000);
   describe('Config parsing', () => {
@@ -239,6 +276,36 @@ describe('Weighted round robin LB policy', function () {
         weight_update_period: '0.01s'
       });
       assert.strictEqual(config.getWeightUpdatePeriodMs(), 100);
+    });
+  });
+  describe('WeightedRoundRobinPicker', () => {
+    it('Should assign average weight period to unweighted endpoints with large weights', () => {
+      const counts = countPickerSelections([100, 100, 0], 300);
+      for (const count of counts) {
+        assert(
+          Math.abs(count - 100) <= 2,
+          `Expected ~100 picks each, got [${counts.join(', ')}]`
+        );
+      }
+    });
+    it('Should assign average weight period to unweighted endpoints with small weights', () => {
+      const counts = countPickerSelections([0.01, 0.01, 0], 300);
+      for (const count of counts) {
+        assert(
+          Math.abs(count - 100) <= 2,
+          `Expected ~100 picks each, got [${counts.join(', ')}]`
+        );
+      }
+    });
+    it('Should weight unweighted endpoints at the mean of mixed positive weights', () => {
+      // Mean of [200, 100] is 150 -> ratios 200:100:150 = 4:2:3
+      const counts = countPickerSelections([200, 100, 0], 900);
+      assert(
+        Math.abs(counts[0] - 400) <= 3 &&
+          Math.abs(counts[1] - 200) <= 3 &&
+          Math.abs(counts[2] - 300) <= 3,
+        `Expected ~[400, 200, 300], got [${counts.join(', ')}]`
+      );
     });
   });
   describe('Per-call metrics', () => {
