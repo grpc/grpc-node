@@ -155,6 +155,19 @@ export class ReflectionV1Implementation {
       }),
     );
 
+    // Record the direct dependencies in each file's import list. Clients that
+    // build a descriptor pool from the response (grpcurl, Python, etc.) only
+    // resolve types from other files if those files are listed here.
+    this.fileDependencies.forEach((deps, file) => {
+      const names = new Set(file.dependency || []);
+      deps.forEach((dep) => {
+        if (dep.name) {
+          names.add(dep.name);
+        }
+      });
+      file.dependency = Array.from(names);
+    });
+
     // Pass 3: pre-compute file encoding since that can be slow and is done frequently
     Object.values(this.files).forEach(file => {
       this.fileEncodings.set(file, FileDescriptorProto.encode(file).finish())
