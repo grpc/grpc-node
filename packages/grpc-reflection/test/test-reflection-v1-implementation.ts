@@ -82,6 +82,23 @@ describe('GrpcReflectionService', () => {
       assert(!names.includes('common.proto')); // file merged into vendor.proto
     });
 
+    it('lists the files each descriptor depends on', () => {
+      const descriptors = reflectionService
+        .fileByFilename('sample.proto')
+        .fileDescriptorProto.map(f => FileDescriptorProto.decode(f) as IFileDescriptorProto);
+
+      const dependencies: Record<string, Set<string>> = {};
+      descriptors.forEach((desc) => {
+        dependencies[desc.name || ''] = new Set(desc.dependency);
+      });
+      assert.deepEqual(dependencies, {
+        'sample.proto': new Set(['root.proto', 'vendor.proto']),
+        'vendor.proto': new Set(['vendor_dependency.proto']),
+        'vendor_dependency.proto': new Set(),
+        'root.proto': new Set(),
+      });
+    });
+
     it('errors with no file found', () => {
       assert.throws(
         () => reflectionService.fileByFilename('nonexistent.proto'),
