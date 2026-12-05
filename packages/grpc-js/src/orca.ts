@@ -146,14 +146,27 @@ export class PerRequestMetricRecorder {
 
 const DEFAULT_REPORT_INTERVAL_MS = 30_000;
 
+/* The largest delay Node's timers accept. A larger delay is clamped to 1 ms
+ * by Node (TimeoutOverflowWarning), so a client-supplied interval above
+ * this must be capped here instead of being passed to setInterval. */
+const MAX_REPORT_INTERVAL_MS = 2 ** 31 - 1;
+
 export class ServerMetricRecorder {
   private message: OrcaLoadReport = {};
 
   private serviceImplementation: OpenRcaServiceHandlers = {
     StreamCoreMetrics: call => {
-      const reportInterval = call.request.report_interval ?
+      const rawInterval = call.request.report_interval ?
         durationToMs(durationMessageToDuration(call.request.report_interval)) :
         DEFAULT_REPORT_INTERVAL_MS;
+      /* A non-positive, non-finite, or overflowing interval must never reach
+       * setInterval: Node clamps such delays to 1 ms, which would flood the
+       * client with metric reports. Fall back to the default interval, and
+       * cap over-long intervals at the largest delay timers accept. */
+      const reportInterval =
+        Number.isFinite(rawInterval) && rawInterval > 0
+          ? Math.min(rawInterval, MAX_REPORT_INTERVAL_MS)
+          : DEFAULT_REPORT_INTERVAL_MS;
       const reportTimer = setInterval(() => {
         call.write(this.message);
       }, reportInterval);

@@ -40,7 +40,11 @@ export function msToDuration(millis: number): Duration {
 }
 
 export function durationToMs(duration: Duration): number {
-  return (duration.seconds * 1000 + duration.nanos / 1_000_000) | 0;
+  /* Do not coerce through a 32-bit integer here: `| 0` wraps durations of
+   * ~24.85 days or more (and some shorter ones, via the nanos term) to 0,
+   * negative, or small values. Callers that feed the result to a timer
+   * would then fire at ~1 ms instead of the requested interval. */
+  return Math.trunc(duration.seconds * 1000 + duration.nanos / 1_000_000);
 }
 
 export function isDuration(value: any): value is Duration {

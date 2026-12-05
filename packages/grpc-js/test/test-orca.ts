@@ -459,5 +459,43 @@ describe('ORCA', () => {
         }
       });
     });
+    it('Should keep the normal report interval working', done => {
+      let count = 0;
+      call = client.streamCoreMetrics({report_interval: msToDuration(100)});
+      call.on('error', () => {});
+      call.on('data', () => {
+        count++;
+      });
+      setTimeout(() => {
+        assert.ok(count >= 1);
+        done();
+      }, 500);
+    });
+    /* A client-supplied report_interval that wraps or overflows must not
+     * turn the server into a ~900 messages/sec flood: such intervals fall
+     * back to the default 30 s interval, so no report arrives in 500 ms. */
+    const floodCases: { name: string, interval: { seconds: string, nanos: number } }[] = [
+      { name: '2^31 seconds', interval: { seconds: '2147483648', nanos: 0 } },
+      { name: '30 days', interval: { seconds: '2592000', nanos: 0 } },
+      { name: '0 seconds', interval: { seconds: '0', nanos: 0 } },
+    ];
+    for (const { name, interval } of floodCases) {
+      it(`Should not flood the client for a report interval of ${name}`, done => {
+        let count = 0;
+        let error: Error | null = null;
+        call = client.streamCoreMetrics({ report_interval: interval });
+        call.on('error', (err: Error) => {
+          error = err;
+        });
+        call.on('data', () => {
+          count++;
+        });
+        setTimeout(() => {
+          assert.ifError(error);
+          assert.strictEqual(count, 0);
+          done();
+        }, 500);
+      });
+    }
   });
 });
