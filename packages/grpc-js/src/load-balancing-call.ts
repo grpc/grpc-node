@@ -227,11 +227,40 @@ export class LoadBalancingCall implements Call, DeadlineInfoProvider {
                 return;
               }
 
-              if (this.deadline !== Infinity) {
-                finalMetadata.set(
-                  'grpc-timeout',
-                  getDeadlineTimeoutString(this.deadline)
+              try {
+                if (this.deadline !== Infinity) {
+                  finalMetadata.set(
+                    'grpc-timeout',
+                    getDeadlineTimeoutString(this.deadline)
+                  );
+                }
+              } catch (error) {
+                /* getDeadlineTimeoutString throws for deadlines too far
+                 * in the future to express as a grpc-timeout header
+                 * (e.g. a service-config timeout of ~4e11 seconds with no
+                 * caller deadline). This throw must not escape the
+                 * enclosing .then() callback: it has no .catch(), so an
+                 * uncaught throw here is an unhandled promise rejection
+                 * that crashes the client process. Report it as
+                 * PROCESSED, not NOT_STARTED: the failure is
+                 * deterministic for this call, and the retry layer
+                 * transparently retries NOT_STARTED statuses forever
+                 * (RetryingCall.handleChildStatus), which would turn
+                 * the crash into an unbounded retry loop. This matches
+                 * the duplicate-'authorization'-metadata failure just
+                 * above, which is likewise reported INTERNAL/PROCESSED. */
+                this.outputStatus(
+                  {
+                    code: Status.INTERNAL,
+                    details:
+                      'Failed to start call: deadline is too far in the ' +
+                      'future to express as a grpc-timeout header: ' +
+                      (error as Error).message,
+                    metadata: new Metadata(),
+                  },
+                  'PROCESSED'
                 );
+                return;
               }
               try {
                 this.child = pickResult
