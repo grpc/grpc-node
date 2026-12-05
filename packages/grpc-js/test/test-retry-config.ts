@@ -217,6 +217,26 @@ const HEDGING_TEST_CASES: TestCase[] = [
     config: { ...validHedgingConfig, nonFatalStatusCodes: [12345] },
     error: /hedging policy: nonFatalStatusCodes value not in status code range/,
   },
+  {
+    description: 'a string nonFatalStatusCodes',
+    config: { ...validHedgingConfig, nonFatalStatusCodes: 'UNAVAILABLE' },
+    error: /hedging policy: nonFatalStatusCodes must be an array/,
+  },
+  {
+    description: 'a number nonFatalStatusCodes',
+    config: { ...validHedgingConfig, nonFatalStatusCodes: 14 },
+    error: /hedging policy: nonFatalStatusCodes must be an array/,
+  },
+  {
+    description: 'an object nonFatalStatusCodes',
+    config: { ...validHedgingConfig, nonFatalStatusCodes: { a: 1 } },
+    error: /hedging policy: nonFatalStatusCodes must be an array/,
+  },
+  {
+    description: 'a boolean nonFatalStatusCodes',
+    config: { ...validHedgingConfig, nonFatalStatusCodes: true },
+    error: /hedging policy: nonFatalStatusCodes must be an array/,
+  },
 ];
 
 const validThrottlingConfig = {
@@ -285,6 +305,14 @@ describe('Retry configs', () => {
           createHedgingServiceConfig({
             ...validHedgingConfig,
             nonFatalStatusCodes: [14, 'RESOURCE_EXHAUSTED'],
+          })
+        );
+      });
+      assert.doesNotThrow(() => {
+        validateServiceConfig(
+          createHedgingServiceConfig({
+            ...validHedgingConfig,
+            nonFatalStatusCodes: null,
           })
         );
       });
