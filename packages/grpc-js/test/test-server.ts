@@ -1408,3 +1408,54 @@ describe('Compressed requests', () => {
     });
   });
 });
+
+describe('forceShutdown with channelz disabled', () => {
+  it('should destroy sessions with a hung call when channelz is disabled', done => {
+    const server = new Server({ 'grpc.enable_channelz': 0 });
+    const protoFile = path.join(__dirname, 'fixtures', 'echo_service.proto');
+    const echoService = loadProtoFile(protoFile)
+      .EchoService as ServiceClientConstructor;
+
+    server.addService(echoService.service, {
+      echo(call: ServerUnaryCall<any, any>, callback: sendUnaryData<any>) {
+        callback(null, call.request);
+      },
+      // Never respond, so the call stays hung until forceShutdown.
+      echoBidiStream(call: ServerDuplexStream<any, any>) {
+        call.on('data', () => {
+          /* Do not respond */
+        });
+      },
+    });
+
+    server.bindAsync(
+      'localhost:0',
+      ServerCredentials.createInsecure(),
+      (err, port) => {
+        assert.ifError(err);
+        const client = new echoService(
+          `localhost:${port}`,
+          grpc.credentials.createInsecure()
+        );
+        server.start();
+        const call = client.echoBidiStream();
+        call.on('error', (error: ServiceError) => {
+          assert.strictEqual(error.code, grpc.status.CANCELLED);
+          client.close();
+          done();
+        });
+        call.on('data', () => {
+          assert.fail('Hung call should not receive a response');
+        });
+        call.write({ value: 'test value', value2: 3 });
+        // Give the call time to reach the server and hang, then force
+        // shutdown. Before the fix, the call was never cancelled because
+        // forceShutdown only destroyed sessions tracked with channelz
+        // enabled, and this server has channelz disabled.
+        setTimeout(() => {
+          server.forceShutdown();
+        }, 100);
+      }
+    );
+  });
+});
