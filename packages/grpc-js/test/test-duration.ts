@@ -47,4 +47,42 @@ describe('Duration', () => {
       });
     }
   });
+  describe('durationToMs', () => {
+    const expectationList: {
+      input: duration.Duration,
+      result: number
+    }[] = [
+      {
+        input: { seconds: 0, nanos: 0 },
+        result: 0
+      },
+      {
+        input: { seconds: 1, nanos: 500_000_000 },
+        result: 1500
+      },
+      {
+        input: { seconds: 10, nanos: 0 },
+        result: 10_000
+      },
+      // Values that used to wrap through the signed 32-bit `| 0` must
+      // come back as their true millisecond value.
+      {
+        input: { seconds: 2 ** 31, nanos: 0 },
+        result: 2 ** 31 * 1000
+      },
+      {
+        input: { seconds: 2_592_000, nanos: 0 },
+        result: 2_592_000_000
+      },
+      {
+        input: { seconds: 2 ** 29, nanos: 1_500_000 },
+        result: 536_870_912_001
+      }
+    ];
+    for (const {input, result} of expectationList) {
+      it(`${JSON.stringify(input)} -> ${result}`, () => {
+        assert.strictEqual(duration.durationToMs(input), result);
+      });
+    }
+  });
 });
