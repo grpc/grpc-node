@@ -309,7 +309,9 @@ describe('ORCA', () => {
     beforeEach(done => {
       metricRecorder = new ServerMetricRecorder();
       server = new grpc.Server();
-      metricRecorder.addToServer(server);
+      /* A 10 ms minimum keeps the fast tests in this block working: they
+       * request 10 ms and 100 ms intervals and expect reports promptly. */
+      metricRecorder.addToServer(server, 10);
       server.bindAsync('localhost:0', grpc.ServerCredentials.createInsecure(), (error, port) => {
         if (error) {
           done(error);
@@ -459,5 +461,115 @@ describe('ORCA', () => {
         }
       });
     });
+    it('Should keep the normal report interval working', done => {
+      let count = 0;
+      call = client.streamCoreMetrics({report_interval: msToDuration(100)});
+      call.on('error', () => {});
+      call.on('data', () => {
+        count++;
+      });
+      setTimeout(() => {
+        assert.ok(count >= 1);
+        done();
+      }, 500);
+    });
+    /* A client-supplied report_interval that overflows the 32-bit timer
+     * range is clamped by durationToMs to 2^31 - 1 ms, so no report
+     * arrives in 500 ms and the client is not flooded. */
+    const floodCases: { name: string, interval: { seconds: string, nanos: number } }[] = [
+      { name: '2^31 seconds', interval: { seconds: '2147483648', nanos: 0 } },
+      { name: '30 days', interval: { seconds: '2592000', nanos: 0 } },
+    ];
+    for (const { name, interval } of floodCases) {
+      it(`Should not flood the client for a report interval of ${name}`, done => {
+        let count = 0;
+        let error: Error | null = null;
+        call = client.streamCoreMetrics({ report_interval: interval });
+        call.on('error', (err: Error) => {
+          error = err;
+        });
+        call.on('data', () => {
+          count++;
+        });
+        setTimeout(() => {
+          assert.ifError(error);
+          assert.strictEqual(count, 0);
+          done();
+        }, 500);
+      });
+    }
+    /* A report_interval of 0 means unspecified, so it is treated as the
+     * service minimum (10 ms here): reports arrive, at the minimum rate
+     * rather than as a flood. */
+    it('Should treat a 0 report interval as the service minimum', done => {
+      let count = 0;
+      let error: Error | null = null;
+      call = client.streamCoreMetrics({ report_interval: { seconds: '0', nanos: 0 } });
+      call.on('error', (err: Error) => {
+        error = err;
+      });
+      call.on('data', () => {
+        count++;
+      });
+      setTimeout(() => {
+        assert.ifError(error);
+        // ~50 reports are expected in 500 ms at the 10 ms minimum; a
+        // 1 ms flood would produce ~500.
+        assert.ok(count >= 1 && count < 200);
+        done();
+      }, 500);
+    });
+  });
+  describe('server-side out of band metrics with default minimum report interval', () => {
+    let metricRecorder: ServerMetricRecorder;
+    let server: grpc.Server;
+    let client: OpenRcaServiceClient;
+    let call: grpc.ClientReadableStream<OrcaLoadReport__Output> | null = null;
+    beforeEach(done => {
+      metricRecorder = new ServerMetricRecorder();
+      server = new grpc.Server();
+      metricRecorder.addToServer(server);
+      server.bindAsync('localhost:0', grpc.ServerCredentials.createInsecure(), (error, port) => {
+        if (error) {
+          done(error);
+          return;
+        }
+        client = new orcaProto.xds.service.orca.v3.OpenRcaService(`localhost:${port}`, grpc.credentials.createInsecure());
+        done();
+      });
+    });
+    afterEach(done => {
+      call?.cancel();
+      call = null;
+      client.close();
+      server.tryShutdown(done);
+    });
+    /* With the default 30 s minimum, a client-supplied interval below the
+     * minimum (including an explicit 1 ms and 0 / unspecified) is raised
+     * to the minimum, so no report arrives in 500 ms and the client is
+     * not flooded. */
+    const belowMinimumCases: { name: string, interval: { seconds: string, nanos: number } }[] = [
+      { name: '1 ms', interval: { seconds: '0', nanos: 1_000_000 } },
+      { name: '0 seconds', interval: { seconds: '0', nanos: 0 } },
+      { name: '100 ms', interval: { seconds: '0', nanos: 100_000_000 } },
+    ];
+    for (const { name, interval } of belowMinimumCases) {
+      it(`Should raise a report interval of ${name} to the default minimum`, done => {
+        let count = 0;
+        let error: Error | null = null;
+        call = client.streamCoreMetrics({ report_interval: interval });
+        call.on('error', (err: Error) => {
+          error = err;
+        });
+        call.on('data', () => {
+          count++;
+        });
+        setTimeout(() => {
+          assert.ifError(error);
+          assert.strictEqual(count, 0);
+          done();
+        }, 500);
+      });
+    }
   });
 });
