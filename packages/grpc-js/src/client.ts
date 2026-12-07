@@ -331,8 +331,10 @@ export class Client {
       onReceiveMessage(message: any) {
         if (responseMessage !== null) {
           call.cancelWithStatus(Status.UNIMPLEMENTED, 'Too many responses received');
+          return;
         }
         responseMessage = message;
+        call.startRead();
       },
       onReceiveStatus(status: StatusObject) {
         if (receivedStatus) {
