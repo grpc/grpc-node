@@ -318,6 +318,7 @@ describe('Server serialization failure handling', () => {
 
 describe('Cardinality violations', () => {
   let client: ServiceClient;
+  let unaryClient: ServiceClient;
   let server: Server;
   let responseCount: number = 1;
   const testMessage = Buffer.from([]);
@@ -344,7 +345,22 @@ describe('Cardinality violations', () => {
         responseSerialize: identity
       }
     };
+    const unaryClientServiceDefinition = {
+      testMethod: {
+        path: '/TestService/TestMethod/',
+        requestStream: false,
+        responseStream: false,
+        requestSerialize: identity,
+        requestDeserialize: identity,
+        responseDeserialize: identity,
+        responseSerialize: identity,
+      },
+    };
     const TestClient = grpc.makeClientConstructor(clientServiceDefinition, 'TestService');
+    const UnaryTestClient = grpc.makeClientConstructor(
+      unaryClientServiceDefinition,
+      'TestService'
+    );
     server = new grpc.Server();
     server.addService(serverServiceDefinition, {
       testMethod(stream: ServerWritableStream<any, any>) {
@@ -357,6 +373,10 @@ describe('Cardinality violations', () => {
     server.bindAsync('localhost:0', serverInsecureCreds, (error, port) => {
       assert.ifError(error);
       client = new TestClient(`localhost:${port}`, clientInsecureCreds);
+      unaryClient = new UnaryTestClient(
+        `localhost:${port}`,
+        clientInsecureCreds
+      );
       done();
     });
   });
@@ -365,6 +385,7 @@ describe('Cardinality violations', () => {
   });
   after(done => {
     client.close();
+    unaryClient.close();
     server.tryShutdown(done);
   });
   it('Should fail if the client sends too few messages', done => {
@@ -404,6 +425,66 @@ describe('Cardinality violations', () => {
     });
     call.write(testMessage);
     call.end();
+  });
+  it('Should succeed on a unary call with a single response', done => {
+    unaryClient.testMethod(
+      testMessage,
+      { deadline: Date.now() + 2000 },
+      (err: ServiceError, data: any) => {
+        assert.ifError(err);
+        assert.deepStrictEqual(data, testMessage);
+        done();
+      }
+    );
+  });
+  it('Should fail immediately if a unary call receives too many responses', done => {
+    responseCount = 2;
+    let callbackCount = 0;
+    let statusCount = 0;
+    let finished = false;
+    const finish = (error?: Error) => {
+      if (finished) {
+        return;
+      }
+      finished = true;
+      done(error);
+    };
+    const call = unaryClient.testMethod(
+      testMessage,
+      { deadline: Date.now() + 2000 },
+      (err: ServiceError, data: any) => {
+        callbackCount++;
+        try {
+          assert(err);
+          assert.strictEqual(err.code, grpc.status.UNIMPLEMENTED);
+          assert.match(err.details, /Too many responses received/);
+          assert.strictEqual(data, undefined);
+        } catch (assertionError) {
+          finish(assertionError as Error);
+        }
+      }
+    );
+    call.on('status', (status: any) => {
+      if (finished) {
+        return;
+      }
+      statusCount++;
+      try {
+        assert.strictEqual(status.code, grpc.status.UNIMPLEMENTED);
+      } catch (assertionError) {
+        finish(assertionError as Error);
+        return;
+      }
+      setImmediate(() => {
+        try {
+          assert.strictEqual(callbackCount, 1);
+          assert.strictEqual(statusCount, 1);
+          finish();
+        } catch (assertionError) {
+          finish(assertionError as Error);
+        }
+      });
+    });
   });
 
 });
