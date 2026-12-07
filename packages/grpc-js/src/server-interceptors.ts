@@ -19,7 +19,7 @@ import { PartialStatusObject } from './call-interface';
 import { ServerMethodDefinition } from './make-client';
 import { Metadata } from './metadata';
 import { ChannelOptions } from './channel-options';
-import { Handler, ServerErrorResponse } from './server-call';
+import { Handler } from './server-call';
 import { Deadline } from './deadline';
 import {
   DEFAULT_MAX_RECEIVE_MESSAGE_LENGTH,
@@ -36,6 +36,7 @@ import * as logging from './logging';
 import { AuthContext } from './auth-context';
 import { TLSSocket } from 'tls';
 import { GRPC_METRICS_HEADER, PerRequestMetricRecorder } from './orca';
+import { GRPC_NODE_DEBUG_SEND_ERROR_DETAILS } from './environment';
 
 const TRACER_NAME = 'server_call';
 
@@ -554,14 +555,6 @@ export class BaseServerInterceptingCall
     private readonly handler: Handler<any, any>,
     options: ChannelOptions
   ) {
-    this.stream.once('error', (err: ServerErrorResponse) => {
-      /* We need an error handler to avoid uncaught error event exceptions, but
-       * there is nothing we can reasonably do here. Any error event should
-       * have a corresponding close event, which handles emitting the cancelled
-       * event. And the stream is now in a bad state, so we can't reasonably
-       * expect to be able to send an error over it. */
-    });
-
     this.stream.once('close', () => {
       trace(
         'Request to method ' +
@@ -743,6 +736,12 @@ export class BaseServerInterceptingCall
       return new Promise((resolve, reject) => {
         let totalLength = 0
         const messageParts: Buffer[] = [];
+        decompresser.on('error', (error: Error) => {
+          reject({
+            code: Status.INTERNAL,
+            details: 'Failed to decompress message'
+          });
+        });
         decompresser.on('data', (chunk: Buffer) => {
           messageParts.push(chunk);
           totalLength += chunk.byteLength;
@@ -790,9 +789,15 @@ export class BaseServerInterceptingCall
     try {
       queueEntry.parsedMessage = this.handler.deserialize(decompressedMessage);
     } catch (err) {
+      let details: string;
+      if (GRPC_NODE_DEBUG_SEND_ERROR_DETAILS) {
+        details = `Error deserializing request: ${(err as Error).message}`;
+      } else {
+        details = 'Error deserializing request';
+      }
       this.sendStatus({
         code: Status.INTERNAL,
-        details: `Error deserializing request: ${(err as Error).message}`,
+        details: details,
       });
       return;
     }
@@ -891,16 +896,15 @@ export class BaseServerInterceptingCall
     try {
       response = this.serializeMessage(message);
     } catch (e) {
-      /* The client only sees an INTERNAL status, so log the error with its
-       * stack trace to make the failure visible on the server. */
-      logging.log(
-        LogVerbosity.ERROR,
-        'Error serializing response for ' + this.handler.path + ':',
-        e
-      );
+      let details: string;
+      if (GRPC_NODE_DEBUG_SEND_ERROR_DETAILS) {
+        details = `Error serializing response: ${getErrorMessage(e)}`;
+      } else {
+        details = 'Error serializing response';
+      }
       this.sendStatus({
         code: Status.INTERNAL,
-        details: `Error serializing response: ${getErrorMessage(e)}`,
+        details: details,
         metadata: null,
       });
       return;
@@ -926,9 +930,15 @@ export class BaseServerInterceptingCall
     );
     this.stream.write(response, error => {
       if (error) {
+        let details: string;
+        if (GRPC_NODE_DEBUG_SEND_ERROR_DETAILS) {
+          details = `Error writing message: ${getErrorMessage(error)}`;
+        } else {
+          details = 'Internal server error';
+        }
         this.sendStatus({
           code: Status.INTERNAL,
-          details: `Error writing message: ${getErrorMessage(error)}`,
+          details: details,
           metadata: null,
         });
         return;
