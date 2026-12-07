@@ -229,10 +229,24 @@ export class LoadBalancingCall implements Call, DeadlineInfoProvider {
               }
 
               if (this.deadline !== Infinity) {
-                finalMetadata.set(
-                  'grpc-timeout',
-                  getDeadlineTimeoutString(this.deadline)
-                );
+                /* A deadline more than 100,000,000 hours (~11,000 years)
+                 * in the future cannot be expressed as a grpc-timeout
+                 * header, and it might as well be infinity for this usage:
+                 * omit the header and continue with the request. The
+                 * strict comparison matters: getDeadlineTimeoutString
+                 * throws once the timeout reaches 100,000,000 hours, so
+                 * the header is only set while the deadline is strictly
+                 * below that bound. */
+                const deadlineMs =
+                  this.deadline instanceof Date
+                    ? this.deadline.getTime()
+                    : this.deadline;
+                if (deadlineMs - Date.now() < 100_000_000 * 60 * 60 * 1000) {
+                  finalMetadata.set(
+                    'grpc-timeout',
+                    getDeadlineTimeoutString(this.deadline)
+                  );
+                }
               }
               try {
                 this.child = pickResult
