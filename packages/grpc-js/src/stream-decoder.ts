@@ -32,6 +32,13 @@ export class StreamDecoder {
 
   constructor(private maxReadMessageLength: number) {}
 
+  /**
+   * Whether the data written so far ends partway through a message.
+   */
+  hasPartialMessage(): boolean {
+    return this.readState !== ReadState.NO_DATA;
+  }
+
   write(data: Buffer): Buffer[] {
     let readHead = 0;
     let toRead: number;
