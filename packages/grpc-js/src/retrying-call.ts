@@ -40,6 +40,17 @@ import { AuthContext } from './auth-context';
 
 const TRACER_NAME = 'retrying_call';
 
+/**
+ * See https://nodejs.org/api/timers.html#settimeoutcallback-delay-args
+ * In particular, "When delay is larger than 2147483647 or less than 1, the
+ * delay will be set to 1. Non-integer delays are truncated to an integer."
+ * This number of milliseconds is almost 25 days. Any retry backoff,
+ * hedging delay, or pushback delay larger than this value is clamped to
+ * it, so a configured delay past ~24.8 days waits the maximum instead
+ * of firing in ~1 ms.
+ */
+const MAX_TIMEOUT_TIME = 2147483647;
+
 export class RetryThrottler {
   private tokens: number;
   constructor(
@@ -474,7 +485,10 @@ export class RetryingCall implements Call, DeadlineInfoProvider {
       this.nextRetryBackoffSec * retryPolicy.backoffMultiplier,
       maxBackoffSec
     );
-    return nextBackoffMs;
+    /* Honour maxBackoff as the upper bound for the retry delay, and clamp
+     * to the maximum setTimeout value: a backoff past ~24.8 days would
+     * otherwise overflow the 32-bit timer and fire in ~1 ms. */
+    return Math.min(nextBackoffMs, maxBackoffSec * 1000, MAX_TIMEOUT_TIME);
   }
 
   private maybeRetryCall(
@@ -514,7 +528,7 @@ export class RetryingCall implements Call, DeadlineInfoProvider {
         this.trace('Retry attempt denied by throttling policy');
         callback(false);
       }
-    }, retryDelayMs);
+    }, Math.min(retryDelayMs, MAX_TIMEOUT_TIME));
   }
 
   private countActiveCalls(): number {
@@ -566,7 +580,7 @@ export class RetryingCall implements Call, DeadlineInfoProvider {
               this.commitCall(callIndex);
               this.reportStatus(status);
             }
-          }, delayMs);
+          }, Math.min(delayMs, MAX_TIMEOUT_TIME));
         } else {
           this.commitCall(callIndex);
           this.reportStatus(status);
@@ -701,7 +715,7 @@ export class RetryingCall implements Call, DeadlineInfoProvider {
     );
     this.hedgingTimer = setTimeout(() => {
       this.maybeStartHedgingAttempt();
-    }, hedgingDelaySec * 1000);
+    }, Math.min(hedgingDelaySec * 1000, MAX_TIMEOUT_TIME));
     this.hedgingTimer.unref?.();
   }
 
