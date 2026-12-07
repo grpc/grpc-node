@@ -65,18 +65,22 @@ describe('Duration', () => {
         result: 10_000
       },
       // Values that used to wrap through the signed 32-bit `| 0` must
-      // come back as their true millisecond value.
+      // come back clamped to the signed 32-bit range instead.
       {
         input: { seconds: 2 ** 31, nanos: 0 },
-        result: 2 ** 31 * 1000
+        result: 2 ** 31 - 1
       },
       {
         input: { seconds: 2_592_000, nanos: 0 },
-        result: 2_592_000_000
+        result: 2 ** 31 - 1
       },
       {
         input: { seconds: 2 ** 29, nanos: 1_500_000 },
-        result: 536_870_912_001
+        result: 2 ** 31 - 1
+      },
+      {
+        input: { seconds: -(2 ** 31) - 1000, nanos: 0 },
+        result: -(2 ** 31)
       }
     ];
     for (const {input, result} of expectationList) {

@@ -144,37 +144,11 @@ export class PerRequestMetricRecorder {
   }
 }
 
-const DEFAULT_REPORT_INTERVAL_MS = 30_000;
-
-/* The largest delay Node's timers accept. A larger delay is clamped to 1 ms
- * by Node (TimeoutOverflowWarning), so a client-supplied interval above
- * this must be capped here instead of being passed to setInterval. */
-const MAX_REPORT_INTERVAL_MS = 2 ** 31 - 1;
+/* Default minimum OOB metrics report interval (30 seconds), per A51. */
+const DEFAULT_MIN_REPORT_INTERVAL_MS = 30_000;
 
 export class ServerMetricRecorder {
   private message: OrcaLoadReport = {};
-
-  private serviceImplementation: OpenRcaServiceHandlers = {
-    StreamCoreMetrics: call => {
-      const rawInterval = call.request.report_interval ?
-        durationToMs(durationMessageToDuration(call.request.report_interval)) :
-        DEFAULT_REPORT_INTERVAL_MS;
-      /* A non-positive, non-finite, or overflowing interval must never reach
-       * setInterval: Node clamps such delays to 1 ms, which would flood the
-       * client with metric reports. Fall back to the default interval, and
-       * cap over-long intervals at the largest delay timers accept. */
-      const reportInterval =
-        Number.isFinite(rawInterval) && rawInterval > 0
-          ? Math.min(rawInterval, MAX_REPORT_INTERVAL_MS)
-          : DEFAULT_REPORT_INTERVAL_MS;
-      const reportTimer = setInterval(() => {
-        call.write(this.message);
-      }, reportInterval);
-      call.on('cancelled', () => {
-        clearInterval(reportTimer);
-      })
-    }
-  }
 
   putUtilizationMetric(name: string, value: number) {
     if (!this.message.utilization) {
@@ -223,9 +197,40 @@ export class ServerMetricRecorder {
     delete this.message.eps;
   }
 
-  addToServer(server: Server) {
+  /**
+   * Add the ORCA service to the server.
+   * @param server The server to add the service to.
+   * @param minReportIntervalMs The minimum OOB metrics report interval, in
+   * milliseconds. A client-supplied report_interval below this value (or 0,
+   * meaning unspecified) is treated as this minimum. Defaults to 30,000
+   * (30 seconds), per A51. There is no upper bound.
+   */
+  addToServer(server: Server, minReportIntervalMs: number = DEFAULT_MIN_REPORT_INTERVAL_MS) {
+    /* Generate the service implementation here so the configured minimum
+     * report interval is captured in the closure. Per A51, the minimum
+     * report interval is the lower bound of the OOB metrics report period:
+     * a client-supplied report_interval below the minimum (or 0, meaning
+     * unspecified) is treated as the service minimum. There is no upper
+     * bound. durationToMs returns a clamped 32-bit integer, so the
+     * interval passed to setInterval never overflows Node's timers. */
+    const serviceImplementation: OpenRcaServiceHandlers = {
+      StreamCoreMetrics: call => {
+        const requestedInterval = call.request.report_interval ?
+          durationToMs(durationMessageToDuration(call.request.report_interval)) :
+          minReportIntervalMs;
+        const reportInterval = Number.isFinite(requestedInterval)
+          ? Math.max(requestedInterval, minReportIntervalMs)
+          : minReportIntervalMs;
+        const reportTimer = setInterval(() => {
+          call.write(this.message);
+        }, reportInterval);
+        call.on('cancelled', () => {
+          clearInterval(reportTimer);
+        })
+      }
+    };
     const serviceDefinition = loadOrcaProto().xds.service.orca.v3.OpenRcaService.service;
-    server.addService(serviceDefinition, this.serviceImplementation);
+    server.addService(serviceDefinition, serviceImplementation);
   }
 }
 

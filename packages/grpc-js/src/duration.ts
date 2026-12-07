@@ -40,11 +40,16 @@ export function msToDuration(millis: number): Duration {
 }
 
 export function durationToMs(duration: Duration): number {
-  /* Do not coerce through a 32-bit integer here: `| 0` wraps durations of
-   * ~24.85 days or more (and some shorter ones, via the nanos term) to 0,
-   * negative, or small values. Callers that feed the result to a timer
-   * would then fire at ~1 ms instead of the requested interval. */
-  return Math.trunc(duration.seconds * 1000 + duration.nanos / 1_000_000);
+  /* This function's only purpose is to produce numbers that can be used
+   * to start timers, and timers can only be started with 32-bit integer
+   * delays, so the result must be a 32-bit integer. `| 0` is not the
+   * correct way to get one: it wraps durations of ~24.85 days or more
+   * (and some shorter ones, via the nanos term) to 0, negative, or small
+   * values. Clamp to the signed 32-bit range instead. */
+  const millis = Math.trunc(
+    duration.seconds * 1000 + duration.nanos / 1_000_000
+  );
+  return Math.min(Math.max(millis, -(2 ** 31)), 2 ** 31 - 1);
 }
 
 export function isDuration(value: any): value is Duration {
