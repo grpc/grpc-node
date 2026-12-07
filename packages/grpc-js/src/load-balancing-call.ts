@@ -227,40 +227,25 @@ export class LoadBalancingCall implements Call, DeadlineInfoProvider {
                 return;
               }
 
-              try {
-                if (this.deadline !== Infinity) {
+              if (this.deadline !== Infinity) {
+                /* A deadline more than 100,000,000 hours (~11,000 years)
+                 * in the future cannot be expressed as a grpc-timeout
+                 * header, and it might as well be infinity for this usage:
+                 * omit the header and continue with the request. The
+                 * strict comparison matters: getDeadlineTimeoutString
+                 * throws once the timeout reaches 100,000,000 hours, so
+                 * the header is only set while the deadline is strictly
+                 * below that bound. */
+                const deadlineMs =
+                  this.deadline instanceof Date
+                    ? this.deadline.getTime()
+                    : this.deadline;
+                if (deadlineMs - Date.now() < 100_000_000 * 60 * 60 * 1000) {
                   finalMetadata.set(
                     'grpc-timeout',
                     getDeadlineTimeoutString(this.deadline)
                   );
                 }
-              } catch (error) {
-                /* getDeadlineTimeoutString throws for deadlines too far
-                 * in the future to express as a grpc-timeout header
-                 * (e.g. a service-config timeout of ~4e11 seconds with no
-                 * caller deadline). This throw must not escape the
-                 * enclosing .then() callback: it has no .catch(), so an
-                 * uncaught throw here is an unhandled promise rejection
-                 * that crashes the client process. Report it as
-                 * PROCESSED, not NOT_STARTED: the failure is
-                 * deterministic for this call, and the retry layer
-                 * transparently retries NOT_STARTED statuses forever
-                 * (RetryingCall.handleChildStatus), which would turn
-                 * the crash into an unbounded retry loop. This matches
-                 * the duplicate-'authorization'-metadata failure just
-                 * above, which is likewise reported INTERNAL/PROCESSED. */
-                this.outputStatus(
-                  {
-                    code: Status.INTERNAL,
-                    details:
-                      'Failed to start call: deadline is too far in the ' +
-                      'future to express as a grpc-timeout header: ' +
-                      (error as Error).message,
-                    metadata: new Metadata(),
-                  },
-                  'PROCESSED'
-                );
-                return;
               }
               try {
                 this.child = pickResult
