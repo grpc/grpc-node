@@ -18,6 +18,7 @@
 import * as assert from 'assert';
 import { EventEmitter } from 'events';
 import * as http2 from 'http2';
+import { AddressInfo } from 'net';
 
 import * as grpc from '../src';
 import { Client, Metadata, Server, ServerCredentials } from '../src';
@@ -567,5 +568,68 @@ describe('InternalChannel serviceUrl cache', () => {
 
     channel.close();
     assert.strictEqual(cache.size, 0);
+  });
+});
+
+describe('Client receiving a compressed message it cannot decompress', () => {
+  let server: http2.Http2Server;
+  let client: Client;
+  let responseEncoding: string | undefined;
+  before(done => {
+    server = http2.createServer();
+    server.on('stream', (stream: http2.ServerHttp2Stream) => {
+      const headers: http2.OutgoingHttpHeaders = {
+        ':status': 200,
+        'content-type': 'application/grpc',
+      };
+      if (responseEncoding) {
+        headers['grpc-encoding'] = responseEncoding;
+      }
+      stream.respond(headers, { waitForTrailers: true });
+      stream.on('wantTrailers', () => {
+        stream.sendTrailers({ 'grpc-status': '0' });
+      });
+      // A message with the compressed flag set
+      stream.end(Buffer.from([1, 0, 0, 0, 2, 0x0a, 0x00]));
+    });
+    server.listen(0, '127.0.0.1', () => {
+      const port = (server.address() as AddressInfo).port;
+      client = new Client(`127.0.0.1:${port}`, clientInsecureCreds);
+      done();
+    });
+  });
+  after(done => {
+    client.close();
+    server.close(done);
+  });
+  it('should fail with INTERNAL when there is no grpc-encoding header', done => {
+    responseEncoding = undefined;
+    client.makeUnaryRequest(
+      '/service/method',
+      x => x,
+      x => x,
+      Buffer.from([]),
+      (error, value) => {
+        assert(error);
+        assert.strictEqual(error.code, grpc.status.INTERNAL);
+        assert.match(error.details, /Received compressed message/);
+        done();
+      }
+    );
+  });
+  it('should fail with INTERNAL when the grpc-encoding is not supported', done => {
+    responseEncoding = 'snappy';
+    client.makeUnaryRequest(
+      '/service/method',
+      x => x,
+      x => x,
+      Buffer.from([]),
+      (error, value) => {
+        assert(error);
+        assert.strictEqual(error.code, grpc.status.INTERNAL);
+        assert.match(error.details, /not supported: snappy/);
+        done();
+      }
+    );
   });
 });
