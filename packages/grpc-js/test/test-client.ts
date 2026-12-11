@@ -18,6 +18,7 @@
 import * as assert from 'assert';
 import { EventEmitter } from 'events';
 import * as http2 from 'http2';
+import { AddressInfo } from 'net';
 
 import * as grpc from '../src';
 import { Client, Metadata, Server, ServerCredentials } from '../src';
@@ -452,6 +453,61 @@ describe('Client with a nonexistent target domain', () => {
       }
     );
     client.close();
+  });
+});
+
+describe('Client with a non-gRPC response', () => {
+  let server: http2.Http2Server;
+  let client: Client;
+  let responseStatus: number;
+  before(done => {
+    server = http2.createServer();
+    server.on('stream', (stream: http2.ServerHttp2Stream) => {
+      stream.respond({
+        ':status': responseStatus,
+        'content-type': 'text/html',
+      });
+      stream.end('<html>error page</html>');
+    });
+    server.listen(0, '127.0.0.1', () => {
+      const port = (server.address() as AddressInfo).port;
+      client = new Client(`127.0.0.1:${port}`, clientInsecureCreds);
+      done();
+    });
+  });
+  after(done => {
+    client.close();
+    server.close(done);
+  });
+  it('should fail with UNKNOWN when the HTTP status is 200', done => {
+    responseStatus = 200;
+    client.makeUnaryRequest(
+      '/service/method',
+      x => x,
+      x => x,
+      Buffer.from([]),
+      (error, value) => {
+        assert(error);
+        assert.strictEqual(error.code, grpc.status.UNKNOWN);
+        assert.match(error.details, /content-type "text\/html"/);
+        done();
+      }
+    );
+  });
+  it('should map a non-200 HTTP status', done => {
+    responseStatus = 404;
+    client.makeUnaryRequest(
+      '/service/method',
+      x => x,
+      x => x,
+      Buffer.from([]),
+      (error, value) => {
+        assert(error);
+        assert.strictEqual(error.code, grpc.status.UNIMPLEMENTED);
+        assert.match(error.details, /Received HTTP status code 404/);
+        done();
+      }
+    );
   });
 });
 

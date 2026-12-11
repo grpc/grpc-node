@@ -166,6 +166,19 @@ export class Http2SubchannelCall implements SubchannelCall {
       if (flags & http2.constants.NGHTTP2_FLAG_END_STREAM) {
         this.handleTrailers(headers);
       } else {
+        const contentType = headers[http2.constants.HTTP2_HEADER_CONTENT_TYPE];
+        if (
+          typeof contentType !== 'string' ||
+          !contentType.startsWith('application/grpc')
+        ) {
+          const mappedStatus = mapHttpStatusCode(this.httpStatusCode!);
+          this.endCall({
+            code: mappedStatus.code,
+            details: `${mappedStatus.details} with unexpected content-type "${contentType}"`,
+            metadata: new Metadata(),
+          });
+          return;
+        }
         let metadata: Metadata;
         try {
           metadata = Metadata.fromHttp2Headers(headers);
