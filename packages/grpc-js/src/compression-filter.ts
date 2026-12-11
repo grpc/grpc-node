@@ -89,11 +89,11 @@ class IdentityHandler extends CompressionHandler {
   }
 
   decompressMessage(message: Buffer): Promise<Buffer> {
-    return Promise.reject<Buffer>(
-      new Error(
-        'Received compressed message but "grpc-encoding" header was identity'
-      )
-    );
+    return Promise.reject<Buffer>({
+      code: Status.INTERNAL,
+      details:
+        'Received compressed message but "grpc-encoding" header was identity',
+    });
   }
 }
 
@@ -194,10 +194,10 @@ class UnknownHandler extends CompressionHandler {
   }
 
   decompressMessage(message: Buffer): Promise<Buffer> {
-    // This should be unreachable
-    return Promise.reject<Buffer>(
-      new Error(`Compression method not supported: ${this.compressionName}`)
-    );
+    return Promise.reject<Buffer>({
+      code: Status.INTERNAL,
+      details: `Compression method not supported: ${this.compressionName}`,
+    });
   }
 }
 
