@@ -67,6 +67,13 @@ export interface ChannelOptions {
   'grpc-node.retry_max_attempts_limit'?: number;
   'grpc-node.flow_control_window'?: number;
   'grpc.server_call_metric_recording'?: number;
+  /**
+   * If set to 1, enable SO_REUSEPORT on listening TCP sockets where the
+   * platform and Node.js version support it (currently Linux, Node.js
+   * v22.12.0 or later). This allows multiple server instances to bind to the
+   * same port.
+   */
+  'grpc.so_reuseport'?: number;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   [key: string]: any;
 }
@@ -105,7 +112,8 @@ export const recognizedOptions = {
   'grpc.lb.ring_hash.ring_size_cap': true,
   'grpc-node.retry_max_attempts_limit': true,
   'grpc-node.flow_control_window': true,
-  'grpc.server_call_metric_recording': true
+  'grpc.server_call_metric_recording': true,
+  'grpc.so_reuseport': true,
 };
 
 export function channelOptionsEqual(

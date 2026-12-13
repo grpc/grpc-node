@@ -107,6 +107,37 @@ describe('Server', () => {
       );
     });
 
+    it('binds multiple servers to the same port with grpc.so_reuseport', function (done) {
+      const [major, minor] = process.versions.node.split('.').map(Number);
+      /* Node.js only supports the reusePort listen option on Linux, starting
+       * with v22.12.0. */
+      const supportsReusePort =
+        process.platform === 'linux' &&
+        (major > 22 || (major === 22 && minor >= 12));
+      if (!supportsReusePort) {
+        this.skip();
+      }
+
+      const server1 = new Server({ 'grpc.so_reuseport': 1 });
+      const server2 = new Server({ 'grpc.so_reuseport': 1 });
+      server1.bindAsync(
+        '127.0.0.1:0',
+        ServerCredentials.createInsecure(),
+        (err, port) => {
+          assert.ifError(err);
+          server2.bindAsync(
+            `127.0.0.1:${port}`,
+            ServerCredentials.createInsecure(),
+            (err2, port2) => {
+              assert.ifError(err2);
+              assert.strictEqual(port, port2);
+              server1.tryShutdown(() => server2.tryShutdown(done));
+            }
+          );
+        }
+      );
+    });
+
     it('binds with secure credentials', done => {
       const server = new Server();
       const creds = ServerCredentials.createSsl(
