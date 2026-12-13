@@ -654,12 +654,13 @@ export class Server {
 
       http2Server.once('error', onError);
 
-      /* Node.js supports SO_REUSEPORT on listening sockets on Linux (Node.js
-       * v22.12.0 and later) through the reusePort listen option. gRPC core
-       * exposes the equivalent through the grpc.so_reuseport channel arg, so
-       * honor it here to allow multiple server instances to share a port. */
+      /* Honor grpc.so_reuseport only on Linux TCP listeners. Node.js supports
+       * the reusePort listen option starting with v22.12.0 and v23.1.0.
+       * Ignore this option on other platforms to preserve existing behavior. */
       const listenAddress =
-        'port' in address && this.options['grpc.so_reuseport'] === 1
+        process.platform === 'linux' &&
+        'port' in address &&
+        this.options['grpc.so_reuseport'] === 1
           ? { ...address, reusePort: true }
           : address;
 

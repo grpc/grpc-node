@@ -68,10 +68,9 @@ export interface ChannelOptions {
   'grpc-node.flow_control_window'?: number;
   'grpc.server_call_metric_recording'?: number;
   /**
-   * If set to 1, enable SO_REUSEPORT on listening TCP sockets where the
-   * platform and Node.js version support it (currently Linux, Node.js
-   * v22.12.0 or later). This allows multiple server instances to bind to the
-   * same port.
+   * If set to 1, enable SO_REUSEPORT on listening TCP sockets on Linux only.
+   * Node.js supports this starting with v22.12.0 and v23.1.0, allowing multiple
+   * server instances to bind to the same port. Ignored on other platforms.
    */
   'grpc.so_reuseport'?: number;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
