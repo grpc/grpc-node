@@ -93,6 +93,22 @@ describe('Server', () => {
   });
 
   describe('bindAsync', () => {
+    function bindAsync(server: Server, address: string): Promise<number> {
+      return new Promise((resolve, reject) => {
+        server.bindAsync(
+          address,
+          ServerCredentials.createInsecure(),
+          (err, port) => {
+            if (err) {
+              reject(err);
+            } else {
+              resolve(port);
+            }
+          }
+        );
+      });
+    }
+
     it('binds with insecure credentials', done => {
       const server = new Server();
 
@@ -105,6 +121,73 @@ describe('Server', () => {
           server.tryShutdown(done);
         }
       );
+    });
+
+    it('ignores grpc.so_reuseport on non-Linux platforms', async function () {
+      if (process.platform === 'linux') {
+        this.skip();
+      }
+
+      const server1 = new Server({ 'grpc.so_reuseport': 1 });
+      const server2 = new Server({ 'grpc.so_reuseport': 1 });
+      try {
+        const port = await bindAsync(server1, '127.0.0.1:0');
+        assert(port > 0);
+        await assert.rejects(
+          bindAsync(server2, `127.0.0.1:${port}`),
+          /EADDRINUSE/
+        );
+      } finally {
+        server1.forceShutdown();
+        server2.forceShutdown();
+      }
+    });
+
+    for (const option of [undefined, 0, 2, true, '1']) {
+      const label = JSON.stringify(option) ?? 'undefined';
+      it(`keeps ports exclusive with grpc.so_reuseport=${label}`, async () => {
+        const options =
+          option === undefined ? {} : { 'grpc.so_reuseport': option as any };
+        const server1 = new Server(options);
+        const server2 = new Server(options);
+        try {
+          const port = await bindAsync(server1, '127.0.0.1:0');
+          assert(port > 0);
+          await assert.rejects(
+            bindAsync(server2, `127.0.0.1:${port}`),
+            /EADDRINUSE/
+          );
+        } finally {
+          server1.forceShutdown();
+          server2.forceShutdown();
+        }
+      });
+    }
+
+    it('binds multiple servers to the same port with grpc.so_reuseport', async function () {
+      const [major, minor] = process.versions.node.split('.').map(Number);
+      /* Node.js supports the reusePort listen option on Linux starting with
+       * v22.12.0 and v23.1.0. */
+      const supportsReusePort =
+        process.platform === 'linux' &&
+        (major > 23 ||
+          (major === 23 && minor >= 1) ||
+          (major === 22 && minor >= 12));
+      if (!supportsReusePort) {
+        this.skip();
+      }
+
+      const server1 = new Server({ 'grpc.so_reuseport': 1 });
+      const server2 = new Server({ 'grpc.so_reuseport': 1 });
+      try {
+        const port = await bindAsync(server1, '127.0.0.1:0');
+        assert(port > 0);
+        const port2 = await bindAsync(server2, `127.0.0.1:${port}`);
+        assert.strictEqual(port, port2);
+      } finally {
+        server1.forceShutdown();
+        server2.forceShutdown();
+      }
     });
 
     it('binds with secure credentials', done => {

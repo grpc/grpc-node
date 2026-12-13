@@ -654,7 +654,17 @@ export class Server {
 
       http2Server.once('error', onError);
 
-      http2Server.listen(address, () => {
+      /* Honor grpc.so_reuseport only on Linux TCP listeners. Node.js supports
+       * the reusePort listen option starting with v22.12.0 and v23.1.0.
+       * Ignore this option on other platforms to preserve existing behavior. */
+      const listenAddress =
+        process.platform === 'linux' &&
+        'port' in address &&
+        this.options['grpc.so_reuseport'] === 1
+          ? { ...address, reusePort: true }
+          : address;
+
+      http2Server.listen(listenAddress, () => {
         const boundAddress = http2Server.address()!;
         let boundSubchannelAddress: SubchannelAddress;
         if (typeof boundAddress === 'string') {

@@ -63,6 +63,7 @@ Many channel arguments supported in `grpc` are not supported in `@grpc/grpc-js`.
   - `grpc.max_connection_age_ms`
   - `grpc.max_connection_age_grace_ms`
   - `grpc.max_connection_idle_ms`
+  - `grpc.so_reuseport`
   - `grpc.per_rpc_retry_buffer_size`
   - `grpc.retry_buffer_size`
   - `grpc.service_config_disable_resolution`
