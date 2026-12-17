@@ -576,14 +576,24 @@ class Http2Transport implements Transport {
     headers[HTTP2_HEADER_PATH] = method;
     headers[HTTP2_HEADER_TE] = 'trailers';
     let http2Stream: http2.ClientHttp2Stream;
-    /* In theory, if an error is thrown by session.request because session has
-     * become unusable (e.g. because it has received a goaway), this subchannel
-     * should soon see the corresponding close or goaway event anyway and leave
-     * READY. But we have seen reports that this does not happen
-     * (https://github.com/googleapis/nodejs-firestore/issues/1023#issuecomment-653204096)
-     * so for defense in depth, we just discard the session when we see an
-     * error here.
+    /* If the session is already unusable, discard it before request(). A
+     * thrown session.request() is not enough: Node does not throw when the
+     * session is destroyed, and instead emits ERR_HTTP2_INVALID_SESSION on
+     * the new stream, so the catch below never runs. Without a close, goaway,
+     * or error event the subchannel then stays READY
+     * (https://github.com/googleapis/nodejs-firestore/issues/1023#issuecomment-653204096,
+     * https://github.com/grpc/grpc-node/issues/3154).
      */
+    if (this.session.destroyed || this.session.closed) {
+      this.handleDisconnect();
+      const sessionError = new Error(
+        'The session has been destroyed'
+      ) as Error & {
+        code?: string;
+      };
+      sessionError.code = 'ERR_HTTP2_INVALID_SESSION';
+      throw sessionError;
+    }
     try {
       http2Stream = this.session.request(headers);
     } catch (e) {
