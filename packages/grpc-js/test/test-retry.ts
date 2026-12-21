@@ -26,28 +26,45 @@ const protoFile = path.join(__dirname, 'fixtures', 'echo_service.proto');
 const EchoService = loadProtoFile(protoFile)
   .EchoService as grpc.ServiceClientConstructor;
 
+/* Counts every echo request received by the test server, including
+ * retries and hedged attempts. */
+let echoRequestCount = 0;
+
 const serviceImpl = {
   echo: (
     call: grpc.ServerUnaryCall<any, any>,
     callback: grpc.sendUnaryData<any>
   ) => {
-    const succeedOnRetryAttempt = call.metadata.get('succeed-on-retry-attempt');
-    const previousAttempts = call.metadata.get('grpc-previous-rpc-attempts');
-    if (
-      succeedOnRetryAttempt.length === 0 ||
-      (previousAttempts.length > 0 &&
-        previousAttempts[0] === succeedOnRetryAttempt[0])
-    ) {
-      callback(null, call.request);
+    echoRequestCount += 1;
+    const respond = () => {
+      const succeedOnRetryAttempt = call.metadata.get(
+        'succeed-on-retry-attempt'
+      );
+      const previousAttempts = call.metadata.get('grpc-previous-rpc-attempts');
+      if (
+        succeedOnRetryAttempt.length === 0 ||
+        (previousAttempts.length > 0 &&
+          previousAttempts[0] === succeedOnRetryAttempt[0])
+      ) {
+        callback(null, call.request);
+      } else {
+        const statusCode = call.metadata.get('respond-with-status');
+        const code = statusCode[0]
+          ? Number.parseInt(statusCode[0] as string)
+          : grpc.status.UNKNOWN;
+        callback({
+          code: code,
+          details: `Failed on retry ${previousAttempts[0] ?? 0}`,
+        });
+      }
+    };
+    /* Test-only: delay the response by the requested number of
+     * milliseconds, so hedging behaviour can be observed. */
+    const delayMs = call.metadata.get('delay-ms');
+    if (delayMs.length > 0) {
+      setTimeout(respond, Number.parseInt(delayMs[0] as string));
     } else {
-      const statusCode = call.metadata.get('respond-with-status');
-      const code = statusCode[0]
-        ? Number.parseInt(statusCode[0] as string)
-        : grpc.status.UNKNOWN;
-      callback({
-        code: code,
-        details: `Failed on retry ${previousAttempts[0] ?? 0}`,
-      });
+      respond();
     }
   },
 };
@@ -235,6 +252,51 @@ describe('Retries', () => {
         (error: grpc.ServiceError, response: any) => {
           assert(error);
           assert.strictEqual(error.details, 'Failed on retry 2');
+          done();
+        }
+      );
+    });
+
+    it('Should not retry immediately when the configured backoff overflows the timer limit', done => {
+      const serviceConfig = {
+        loadBalancingConfig: [],
+        methodConfig: [
+          {
+            name: [
+              {
+                service: 'EchoService',
+              },
+            ],
+            retryPolicy: {
+              maxAttempts: 3,
+              initialBackoff: '9999999999s',
+              maxBackoff: '9999999999s',
+              backoffMultiplier: 2,
+              retryableStatusCodes: [14, 'RESOURCE_EXHAUSTED'],
+            },
+          },
+        ],
+      };
+      const client2 = new EchoService(
+        `localhost:${port}`,
+        grpc.credentials.createInsecure(),
+        { 'grpc.service_config': JSON.stringify(serviceConfig) }
+      );
+      const metadata = new grpc.Metadata();
+      metadata.set('succeed-on-retry-attempt', '2');
+      metadata.set('respond-with-status', `${grpc.status.RESOURCE_EXHAUSTED}`);
+      const requestsBefore = echoRequestCount;
+      client2.echo(
+        { value: 'test value', value2: 3 },
+        metadata,
+        { deadline: Date.now() + 1000 },
+        (error: grpc.ServiceError, response: any) => {
+          assert(error);
+          assert.strictEqual(error.code, grpc.status.DEADLINE_EXCEEDED);
+          /* The retry backoff is far past the 32-bit timer limit, so the
+           * retry must not fire within the deadline: the server should
+           * have seen exactly one attempt. */
+          assert.strictEqual(echoRequestCount - requestsBefore, 1);
           done();
         }
       );
@@ -536,6 +598,47 @@ describe('Retries', () => {
         (error: grpc.ServiceError, response: any) => {
           assert(error);
           assert(error.details.startsWith('Failed on retry'));
+          done();
+        }
+      );
+    });
+
+    it('Should not start hedged attempts immediately when the hedging delay overflows the timer limit', done => {
+      const serviceConfig = {
+        loadBalancingConfig: [],
+        methodConfig: [
+          {
+            name: [
+              {
+                service: 'EchoService',
+              },
+            ],
+            hedgingPolicy: {
+              maxAttempts: 3,
+              hedgingDelay: '9999999999s',
+              nonFatalStatusCodes: [14, 'RESOURCE_EXHAUSTED'],
+            },
+          },
+        ],
+      };
+      const client2 = new EchoService(
+        `localhost:${port}`,
+        grpc.credentials.createInsecure(),
+        { 'grpc.service_config': JSON.stringify(serviceConfig) }
+      );
+      const metadata = new grpc.Metadata();
+      metadata.set('delay-ms', '500');
+      const requestsBefore = echoRequestCount;
+      client2.echo(
+        { value: 'test value', value2: 3 },
+        metadata,
+        (error: grpc.ServiceError, response: any) => {
+          assert.ifError(error);
+          assert.deepStrictEqual(response, { value: 'test value', value2: 3 });
+          /* The hedging delay is far past the 32-bit timer limit, so no
+           * hedged attempt may start while the first attempt is in
+           * flight: the server should have seen exactly one attempt. */
+          assert.strictEqual(echoRequestCount - requestsBefore, 1);
           done();
         }
       );

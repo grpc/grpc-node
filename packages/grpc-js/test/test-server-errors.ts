@@ -34,6 +34,7 @@ import {
 
 import { loadProtoFile } from './common';
 import { CompressionAlgorithms } from '../src/compression-algorithms';
+import * as logging from '../src/logging';
 
 const protoFile = join(__dirname, 'fixtures', 'test_service.proto');
 const testServiceDef = loadProtoFile(protoFile);
@@ -282,6 +283,34 @@ describe('Server serialization failure handling', () => {
     call.on('error', (err: ServiceError) => {
       assert(err);
       assert.strictEqual(err.code, grpc.status.INTERNAL);
+      done();
+    });
+  });
+
+  it('should log the serialization error with its stack trace', done => {
+    const loggedErrors: any[][] = [];
+    const originalLogger = logging.getLogger();
+    logging.setLogger({
+      error: (...args: any[]) => {
+        loggedErrors.push(args);
+      },
+    });
+    client.unary({}, (err: ServiceError, data: any) => {
+      logging.setLogger(originalLogger);
+      assert(err);
+      assert.strictEqual(err.code, grpc.status.INTERNAL);
+      const loggedError = loggedErrors.flat().find(arg => arg instanceof Error);
+      assert(loggedError, 'the serialization error was not logged');
+      assert.strictEqual(loggedError.message, 'Serialization failed');
+      assert.match(loggedError.stack ?? '', /serializeFail/);
+      assert(
+        loggedErrors.some(args =>
+          args.some(
+            arg => typeof arg === 'string' && arg.includes('/TestService/Unary')
+          )
+        ),
+        'the method path was not logged'
+      );
       done();
     });
   });
