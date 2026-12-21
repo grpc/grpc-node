@@ -217,6 +217,21 @@ const HEDGING_TEST_CASES: TestCase[] = [
     config: { ...validHedgingConfig, nonFatalStatusCodes: [12345] },
     error: /hedging policy: nonFatalStatusCodes value not in status code range/,
   },
+  {
+    description: 'a string nonFatalStatusCodes',
+    config: { ...validHedgingConfig, nonFatalStatusCodes: 'UNAVAILABLE' },
+    error: /hedging policy: nonFatalStatusCodes must be an array/,
+  },
+  {
+    description: 'a numeric nonFatalStatusCodes',
+    config: { ...validHedgingConfig, nonFatalStatusCodes: 123 },
+    error: /hedging policy: nonFatalStatusCodes must be an array/,
+  },
+  {
+    description: 'an object nonFatalStatusCodes',
+    config: { ...validHedgingConfig, nonFatalStatusCodes: { a: 1 } },
+    error: /hedging policy: nonFatalStatusCodes must be an array/,
+  },
 ];
 
 const validThrottlingConfig = {

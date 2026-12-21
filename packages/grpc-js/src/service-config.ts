@@ -223,7 +223,12 @@ function validateHedgingPolicy(obj: any): HedgingPolicy {
       'Invalid method config hedging policy: hedgingDelay must be a string consisting of a positive integer followed by s'
     );
   }
-  if ('nonFatalStatusCodes' in obj && Array.isArray(obj.nonFatalStatusCodes)) {
+  if ('nonFatalStatusCodes' in obj) {
+    if (!Array.isArray(obj.nonFatalStatusCodes)) {
+      throw new Error(
+        'Invalid method config hedging policy: nonFatalStatusCodes must be an array'
+      );
+    }
     for (const value of obj.nonFatalStatusCodes) {
       if (typeof value === 'number') {
         if (!Object.values(Status).includes(value)) {
