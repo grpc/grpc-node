@@ -1157,13 +1157,26 @@ export class Server {
 
     // Always destroy any available sessions. It's possible that one or more
     // tryShutdown() calls are in progress. Don't wait on them to finish.
-    this.sessions.forEach((channelzInfo, session) => {
+    // Sessions are tracked in two places: this.sessions (populated only by
+    // the channelz session handler) and the sessions sets of each entry in
+    // http2Servers (populated by both session handlers). With channelz
+    // disabled, this.sessions is empty, so destroy the union of both sets
+    // to make sure every session is destroyed exactly once.
+    const allSessions = new Set<http2.ServerHttp2Session>(
+      this.sessions.keys()
+    );
+    for (const serverInfo of this.http2Servers.values()) {
+      for (const session of serverInfo.sessions) {
+        allSessions.add(session);
+      }
+    }
+    for (const session of allSessions) {
       this.closeSession(session);
       // Cast NGHTTP2_CANCEL to any because TypeScript doesn't seem to
       // recognize destroy(code) as a valid signature.
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       session.destroy(http2.constants.NGHTTP2_CANCEL as any);
-    });
+    }
     this.sessions.clear();
     unregisterChannelzRef(this.channelzRef);
 
