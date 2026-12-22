@@ -207,20 +207,10 @@ export class AuthenticatedPrincipal implements PrincipalRule {
     }
     if (info.peerCertificate.subjectaltname) {
       const sanEntries = info.peerCertificate.subjectaltname.split(', ').map(splitSanEntry).filter(x => x !== null);
-      if (sanEntries.some(entry => entry.type === 'URI')) {
-        for (const entry of sanEntries) {
-          if (entry.type === 'URI') {
-            if (this.nameMatcher.apply(entry.value)) {
-              return true;
-            }
-          }
-        }
-      } else if (sanEntries.some(entry => entry.type === 'DNS')) {
-        for (const entry of sanEntries) {
-          if (entry.type === 'DNS') {
-            if (this.nameMatcher.apply(entry.value)) {
-              return true;
-            }
+      for (const entry of sanEntries) {
+        if (entry.type === 'URI' || entry.type === 'DNS') {
+          if (this.nameMatcher.apply(entry.value)) {
+            return true;
           }
         }
       }

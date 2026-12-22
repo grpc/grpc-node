@@ -266,6 +266,27 @@ const testCases: TestCase[] = [
       headers: new Metadata(),
       urlPath: '/'
     },
+    expectedResult: true
+  },
+  {
+    rule: new rbac.AuthenticatedPrincipal(new ExactValueMatcher('test', false)),
+    input: {
+      tls: true,
+      peerCertificate: {
+        subject: {
+          C: '',
+          ST: '',
+          L: '',
+          O: '',
+          OU: '',
+          CN: ''
+        },
+        subjectaltname: 'URI:incorrect, DNS:incorrect, email:test'
+      },
+      sourceIp: '127.0.0.1',
+      headers: new Metadata(),
+      urlPath: '/'
+    },
     expectedResult: false
   },
   {
