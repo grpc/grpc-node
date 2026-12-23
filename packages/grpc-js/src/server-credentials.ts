@@ -276,6 +276,8 @@ class CertificateProviderServerCredentials extends ServerCredentials {
       ca: this.latestCaUpdate?.caCertificate,
       cert: [this.latestIdentityUpdate.certificate],
       key: [this.latestIdentityUpdate.privateKey],
+      // setSecureContext resets every option that is not passed to it.
+      ciphers: CIPHER_SUITES,
     };
   }
 
