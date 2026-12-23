@@ -225,6 +225,16 @@ export class Http2SubchannelCall implements SubchannelCall {
     });
     http2Stream.on('end', () => {
       this.readsClosed = true;
+      /* A body that stops partway through a message is truncated, even if
+       * the trailers report OK. */
+      if (this.decoder.hasPartialMessage()) {
+        this.endCall({
+          code: Status.INTERNAL,
+          details: 'Received an incomplete message',
+          metadata: new Metadata(),
+        });
+        return;
+      }
       this.maybeOutputStatus();
     });
     http2Stream.on('close', () => {
