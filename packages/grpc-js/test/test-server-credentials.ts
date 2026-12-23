@@ -20,7 +20,10 @@
 import * as assert from 'assert';
 import { readFileSync } from 'fs';
 import { join } from 'path';
-import { ServerCredentials } from '../src';
+import * as tls from 'tls';
+import { Server, ServerCredentials } from '../src';
+import { FileWatcherCertificateProvider } from '../src/certificate-provider';
+import { createCertificateProviderServerCredentials } from '../src/server-credentials';
 
 const ca = readFileSync(join(__dirname, 'fixtures', 'ca.pem'));
 const key = readFileSync(join(__dirname, 'fixtures', 'server1.key'));
@@ -119,6 +122,85 @@ describe('Server Credentials', () => {
       assert.throws(() => {
         ServerCredentials.createSsl(null, keyCertPairs);
       }, /TypeError: keyCertPair\[0\].cert_chain must be a Buffer/);
+    });
+  });
+
+  describe('createCertificateProviderServerCredentials', () => {
+    // GRPC_SSL_CIPHER_SUITES is only read when this module is loaded.
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const tlsHelpers = require('../src/tls-helpers');
+    const originalCipherSuites = tlsHelpers.CIPHER_SUITES;
+    let server: Server;
+    let port: number;
+
+    before(done => {
+      tlsHelpers.CIPHER_SUITES = 'ECDHE-RSA-AES256-GCM-SHA384';
+      const provider = new FileWatcherCertificateProvider({
+        certificateFile: join(__dirname, 'fixtures', 'server1.pem'),
+        privateKeyFile: join(__dirname, 'fixtures', 'server1.key'),
+        refreshIntervalMs: 1000,
+      });
+      const creds = createCertificateProviderServerCredentials(
+        provider,
+        null,
+        false
+      );
+      server = new Server();
+      server.bindAsync('localhost:0', creds, (error, boundPort) => {
+        port = boundPort;
+        done(error);
+      });
+    });
+
+    after(() => {
+      tlsHelpers.CIPHER_SUITES = originalCipherSuites;
+      server.forceShutdown();
+    });
+
+    function connect(ciphers: string): Promise<string> {
+      return new Promise((resolve, reject) => {
+        const socket = tls.connect(
+          {
+            host: 'localhost',
+            port,
+            ca,
+            ciphers,
+            maxVersion: 'TLSv1.2',
+            servername: 'foo.test.google.fr',
+            ALPNProtocols: ['h2'],
+          },
+          () => {
+            resolve(socket.getCipher().name);
+            socket.destroy();
+          }
+        );
+        socket.on('error', reject);
+      });
+    }
+
+    async function connectWhenReady(ciphers: string): Promise<string> {
+      // Connections are dropped until the provider has loaded the certificate.
+      for (;;) {
+        try {
+          return await connect(ciphers);
+        } catch (e) {
+          if ((e as NodeJS.ErrnoException).code !== 'ECONNRESET') {
+            throw e;
+          }
+          await new Promise(resolve => setTimeout(resolve, 10));
+        }
+      }
+    }
+
+    it('accepts only the configured cipher suites', async () => {
+      assert.strictEqual(
+        await connectWhenReady('ECDHE-RSA-AES256-GCM-SHA384'),
+        'ECDHE-RSA-AES256-GCM-SHA384'
+      );
+      await assert.rejects(
+        connect('ECDHE-RSA-AES128-GCM-SHA256'),
+        /alert handshake failure/
+      );
     });
   });
 });
