@@ -244,7 +244,8 @@ export function mapProxyName(
 
 export function getProxiedConnection(
   address: SubchannelAddress,
-  channelOptions: ChannelOptions
+  channelOptions: ChannelOptions,
+  signal?: AbortSignal
 ): Promise<Socket | null> {
   if (!('grpc.http_connect_target' in channelOptions)) {
     return Promise.resolve(null);
@@ -286,8 +287,18 @@ export function getProxiedConnection(
   const proxyAddressString = subchannelAddressToString(address);
   trace('Using proxy ' + proxyAddressString + ' to connect to ' + options.path);
   return new Promise<Socket | null>((resolve, reject) => {
+    if (signal?.aborted) {
+      reject();
+      return;
+    }
     const request = http.request(options);
+    const onAbort = () => {
+      request.destroy();
+      reject();
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
     request.once('connect', (res, socket, head) => {
+      signal?.removeEventListener('abort', onAbort);
       request.removeAllListeners();
       socket.removeAllListeners();
       if (res.statusCode === 200) {
@@ -324,14 +335,17 @@ export function getProxiedConnection(
       }
     });
     request.once('error', err => {
+      signal?.removeEventListener('abort', onAbort);
       request.removeAllListeners();
-      log(
-        LogVerbosity.ERROR,
-        'Failed to connect to proxy ' +
-          proxyAddressString +
-          ' with error ' +
-          err.message
-      );
+      if (!signal?.aborted) {
+        log(
+          LogVerbosity.ERROR,
+          'Failed to connect to proxy ' +
+            proxyAddressString +
+            ' with error ' +
+            err.message
+        );
+      }
       reject();
     });
     request.end();

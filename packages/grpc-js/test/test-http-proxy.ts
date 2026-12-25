@@ -16,6 +16,8 @@
  */
 
 import * as assert from 'assert';
+import * as net from 'net';
+import { Client, credentials } from '../src';
 import { mapProxyName } from '../src/http_proxy';
 import { parseUri } from '../src/uri-parser';
 
@@ -106,5 +108,65 @@ describe('HTTP proxy no_proxy matching', () => {
     process.env.no_proxy = 'local.com';
     assert.strictEqual(usesProxy('dns:www.local.com:443'), false);
     assert.strictEqual(usesProxy('dns:notlocal.com:443'), true);
+  });
+});
+
+describe('HTTP proxy connection cleanup', () => {
+  it('Closes the proxy socket when a channel closes while CONNECT is pending', async function () {
+    this.timeout(5000);
+    const sockets = new Set<net.Socket>();
+    let connectReceivedResolve: (() => void) | undefined;
+    const connectReceived = new Promise<void>(resolve => {
+      connectReceivedResolve = resolve;
+    });
+    const proxy = net.createServer(socket => {
+      sockets.add(socket);
+      socket.on('data', data => {
+        if (data.toString().startsWith('CONNECT ')) {
+          connectReceivedResolve?.();
+        }
+      });
+      socket.on('error', () => {});
+      socket.on('close', () => sockets.delete(socket));
+    });
+    await new Promise<void>(resolve => proxy.listen(0, '127.0.0.1', resolve));
+    const proxyAddress = proxy.address() as net.AddressInfo;
+    const savedGrpcProxy = process.env.grpc_proxy;
+    const savedNoGrpcProxy = process.env.no_grpc_proxy;
+    process.env.grpc_proxy = `http://127.0.0.1:${proxyAddress.port}`;
+    delete process.env.no_grpc_proxy;
+    try {
+      const client = new Client(
+        'example.test:443',
+        credentials.createInsecure(),
+        {
+          'grpc.use_local_subchannel_pool': 1,
+        }
+      );
+      await new Promise<void>(resolve => {
+        client.waitForReady(Date.now() + 1000, () => resolve());
+      });
+      await connectReceived;
+      client.close();
+      for (let i = 0; i < 100 && sockets.size > 0; i++) {
+        await new Promise(resolve => setTimeout(resolve, 10));
+      }
+      assert.strictEqual(sockets.size, 0);
+    } finally {
+      if (savedGrpcProxy === undefined) {
+        delete process.env.grpc_proxy;
+      } else {
+        process.env.grpc_proxy = savedGrpcProxy;
+      }
+      if (savedNoGrpcProxy === undefined) {
+        delete process.env.no_grpc_proxy;
+      } else {
+        process.env.no_grpc_proxy = savedNoGrpcProxy;
+      }
+      for (const socket of sockets) {
+        socket.destroy();
+      }
+      await new Promise<void>(resolve => proxy.close(() => resolve()));
+    }
   });
 });
