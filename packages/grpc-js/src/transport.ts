@@ -698,6 +698,7 @@ export interface SubchannelConnector {
 
 export class Http2SubchannelConnector implements SubchannelConnector {
   private session: http2.ClientHttp2Session | null = null;
+  private connectAbortController: AbortController | null = null;
   private isShutdown = false;
   constructor(private channelTarget: GrpcUri) {}
 
@@ -809,28 +810,46 @@ export class Http2SubchannelConnector implements SubchannelConnector {
     });
   }
 
-  private tcpConnect(address: SubchannelAddress, options: ChannelOptions): Promise<Socket> {
-    return getProxiedConnection(address, options).then(proxiedSocket => {
-      if (proxiedSocket) {
-        return proxiedSocket;
-      } else {
-        return new Promise<Socket>((resolve, reject) => {
-          const closeCallback = () => {
-            reject(new Error('Socket closed'));
-          };
-          const errorCallback = (error: Error) => {
-            reject(error);
+  private tcpConnect(
+    address: SubchannelAddress,
+    options: ChannelOptions,
+    signal: AbortSignal
+  ): Promise<Socket> {
+    return getProxiedConnection(address, options, signal).then(
+      proxiedSocket => {
+        if (proxiedSocket) {
+          if (signal.aborted) {
+            proxiedSocket.destroy();
+            return Promise.reject(new Error('Connection closed'));
           }
-          const socket = net.connect(address, () => {
-            socket.removeListener('close', closeCallback);
-            socket.removeListener('error', errorCallback);
-            resolve(socket);
+          return proxiedSocket;
+        } else {
+          if (signal.aborted) {
+            return Promise.reject(new Error('Connection closed'));
+          }
+          return new Promise<Socket>((resolve, reject) => {
+            const closeCallback = () => {
+              reject(new Error('Socket closed'));
+            };
+            const errorCallback = (error: Error) => {
+              reject(error);
+            };
+            const abortCallback = () => {
+              socket.destroy();
+            };
+            const socket = net.connect(address, () => {
+              signal.removeEventListener('abort', abortCallback);
+              socket.removeListener('close', closeCallback);
+              socket.removeListener('error', errorCallback);
+              resolve(socket);
+            });
+            signal.addEventListener('abort', abortCallback, { once: true });
+            socket.once('close', closeCallback);
+            socket.once('error', errorCallback);
           });
-          socket.once('close', closeCallback);
-          socket.once('error', errorCallback);
-        });
+        }
       }
-    });
+    );
   }
 
   async connect(
@@ -841,6 +860,9 @@ export class Http2SubchannelConnector implements SubchannelConnector {
     if (this.isShutdown) {
       return Promise.reject();
     }
+    const abortController = new AbortController();
+    this.connectAbortController = abortController;
+    const { signal } = abortController;
     let tcpConnection: net.Socket | null = null;
     let secureConnectResult: SecureConnectResult | null  = null;
     const addressString = subchannelAddressToString(address);
@@ -849,15 +871,26 @@ export class Http2SubchannelConnector implements SubchannelConnector {
         this.trace(addressString + ' Waiting for secureConnector to be ready');
       }
       await secureConnector.waitForReady();
+      if (signal.aborted) {
+        throw new Error('Connection closed');
+      }
       if (this.traceEnabled) {
         this.trace(addressString + ' secureConnector is ready');
       }
-      tcpConnection = await this.tcpConnect(address, options);
+      tcpConnection = await this.tcpConnect(address, options, signal);
       tcpConnection.setNoDelay();
+      const destroyOnAbort = () => {
+        tcpConnection?.destroy();
+      };
+      signal.addEventListener('abort', destroyOnAbort, { once: true });
       if (this.traceEnabled) {
         this.trace(addressString + ' Established TCP connection');
       }
       secureConnectResult = await secureConnector.connect(tcpConnection);
+      signal.removeEventListener('abort', destroyOnAbort);
+      if (signal.aborted) {
+        throw new Error('Connection closed');
+      }
       if (this.traceEnabled) {
         this.trace(addressString + ' Established secure connection');
       }
@@ -866,11 +899,17 @@ export class Http2SubchannelConnector implements SubchannelConnector {
       tcpConnection?.destroy();
       secureConnectResult?.socket.destroy();
       throw e;
+    } finally {
+      if (this.connectAbortController === abortController) {
+        this.connectAbortController = null;
+      }
     }
   }
 
   shutdown(): void {
     this.isShutdown = true;
+    this.connectAbortController?.abort();
+    this.connectAbortController = null;
     this.session?.close();
     this.session = null;
   }

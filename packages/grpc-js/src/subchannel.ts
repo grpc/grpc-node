@@ -296,11 +296,13 @@ export class Subchannel implements SubchannelInterface {
           }
         },
         error => {
-          this.transitionToState(
-            [ConnectivityState.CONNECTING],
-            ConnectivityState.TRANSIENT_FAILURE,
-            `${error}`
-          );
+          if (this.refcount > 0) {
+            this.transitionToState(
+              [ConnectivityState.CONNECTING],
+              ConnectivityState.TRANSIENT_FAILURE,
+              `${error}`
+            );
+          }
         }
       );
   }
@@ -402,6 +404,7 @@ export class Subchannel implements SubchannelInterface {
       this.channelzTrace.addTrace('CT_INFO', 'Shutting down');
       unregisterChannelzRef(this.channelzRef);
       this.secureConnector.destroy();
+      this.connector.shutdown();
       process.nextTick(() => {
         this.transitionToState(
           [ConnectivityState.CONNECTING, ConnectivityState.READY],
