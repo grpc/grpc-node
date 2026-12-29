@@ -135,45 +135,50 @@ describe('core xDS functionality', () => {
       }, reason => done(reason));
     }, reason => done(reason));
   });
-  it('should recover when a deleted LDS resource is restored with identical content', async () => {
-    const [backend] = await createBackends(1);
-    const serverRoute = new FakeServerRoute(backend.getPort(), 'serverRoute');
-    xdsServer.setRdsResource(serverRoute.getRouteConfiguration());
-    xdsServer.setLdsResource(serverRoute.getListener());
+  it('should follow route changes after a deleted LDS resource is restored with identical content', async function() {
+    this.timeout(10000);
+    const [backend1, backend2] = await createBackends(2);
+    /* On this branch FakeServerRoute modifies a shared base listener, so each
+     * server route has to be registered before the next one is created. */
+    const serverRoute1 = new FakeServerRoute(backend1.getPort(), 'serverRoute');
+    xdsServer.setRdsResource(serverRoute1.getRouteConfiguration());
+    xdsServer.setLdsResource(serverRoute1.getListener());
+    const serverRoute2 = new FakeServerRoute(backend2.getPort(), 'serverRoute2');
+    xdsServer.setRdsResource(serverRoute2.getRouteConfiguration());
+    xdsServer.setLdsResource(serverRoute2.getListener());
     xdsServer.addResponseListener((typeUrl, responseState) => {
       if (responseState.state === 'NACKED') {
         client?.stopCalls();
         assert.fail(`Client NACKED ${typeUrl} resource with message ${responseState.errorMessage}`);
       }
     });
-    const cluster = new FakeEdsCluster('cluster1', 'endpoint1', [{backends: [backend], locality: {region: 'region1'}}]);
-    const routeGroup = new FakeRouteGroup('listener1', 'route1', [{cluster: cluster}]);
-    await routeGroup.startAllBackends(xdsServer);
-    xdsServer.setEdsResource(cluster.getEndpointConfig());
-    xdsServer.setCdsResource(cluster.getClusterConfig());
-    xdsServer.setRdsResource(routeGroup.getRouteConfiguration());
-    xdsServer.setLdsResource(routeGroup.getListener());
+    const cluster1 = new FakeEdsCluster('cluster1', 'endpoint1', [{backends: [backend1], locality: {region: 'region1'}}]);
+    const routeGroup1 = new FakeRouteGroup('listener1', 'route1', [{cluster: cluster1}]);
+    await routeGroup1.startAllBackends(xdsServer);
+    xdsServer.setEdsResource(cluster1.getEndpointConfig());
+    xdsServer.setCdsResource(cluster1.getClusterConfig());
+    xdsServer.setRdsResource(routeGroup1.getRouteConfiguration());
+    xdsServer.setLdsResource(routeGroup1.getListener());
     client = XdsTestClient.createFromServer('listener1', xdsServer);
     client.startCalls(100);
-    await routeGroup.waitForAllBackendsToReceiveTraffic();
-    client.stopCalls();
+    await routeGroup1.waitForAllBackendsToReceiveTraffic();
 
+    /* On this branch the channel keeps using its last good config after the
+     * listener is deleted, so RPCs are not expected to fail here. */
     xdsServer.unsetLdsResource('listener1');
 
-    const deadline = Date.now() + 1000;
-    while (client.getConnectivityState() === connectivityState.READY && Date.now() < deadline) {
-      await new Promise(resolve => setTimeout(resolve, 50));
-    }
-
-    const error = await client.sendOneCallAsync();
-    assert(error, 'Expected RPC to fail after LDS deletion');
-
     // Restore identical LDS resource
-    xdsServer.setLdsResource(routeGroup.getListener());
+    xdsServer.setLdsResource(routeGroup1.getListener());
 
-    // Verify client recovers and traffic flows normally
-    client.startCalls(100);
-    await routeGroup.waitForAllBackendsToReceiveTraffic();
+    /* Verify that the client is watching the route config again: it must
+     * follow a change of the same route to a different cluster. */
+    const cluster2 = new FakeEdsCluster('cluster2', 'endpoint2', [{backends: [backend2], locality: {region: 'region2'}}]);
+    const routeGroup2 = new FakeRouteGroup('listener1', 'route1', [{cluster: cluster2}]);
+    await cluster2.startAllBackends(xdsServer);
+    xdsServer.setEdsResource(cluster2.getEndpointConfig());
+    xdsServer.setCdsResource(cluster2.getClusterConfig());
+    xdsServer.setRdsResource(routeGroup2.getRouteConfiguration());
+    await cluster2.waitForAllBackendsToReceiveTraffic();
     client.stopCalls();
   });
 });
