@@ -62,9 +62,17 @@ export class ReflectionV1Implementation {
 
 
   constructor(root: protoLoader.PackageDefinition, options?: ReflectionServerOptions) {
+    // every definition loaded together lists the same buffers, decode each once
+    const decoded = new Set<Buffer>();
+
     Object.values(root).forEach(({ fileDescriptorProtos }) => {
       if (Array.isArray(fileDescriptorProtos)) { // we use an array check to narrow the type
         fileDescriptorProtos.forEach((bin) => {
+          if (decoded.has(bin)) {
+            return;
+          }
+          decoded.add(bin);
+
           const proto = FileDescriptorProto.decode(bin) as IFileDescriptorProto;
 
           if (proto.name && !this.files[proto.name]) {
