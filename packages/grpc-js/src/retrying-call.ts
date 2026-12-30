@@ -195,6 +195,12 @@ export class RetryingCall implements Call, DeadlineInfoProvider {
    */
   private writeBufferOffset = 0;
   /**
+   * The index of the first message that has not been cleared from the
+   * writeBuffer. Slots before it are only removed once they make up half of the
+   * buffer, so that clearing a message takes amortized constant time.
+   */
+  private firstNeededMessageIndex = 0;
+  /**
    * Tracks whether a read has been started, so that we know whether to start
    * reads on new child calls. This only matters for the first read, because
    * once a message comes in the child call becomes committed and there will
@@ -306,6 +312,7 @@ export class RetryingCall implements Call, DeadlineInfoProvider {
     this.bufferTracker.freeAll(this.callNumber);
     this.writeBufferOffset = this.writeBufferOffset + this.writeBuffer.length;
     this.writeBuffer = [];
+    this.firstNeededMessageIndex = this.writeBufferOffset;
     process.nextTick(() => {
       // Explicitly construct status object to remove progress field
       this.listener?.onReceiveStatus({
@@ -373,8 +380,11 @@ export class RetryingCall implements Call, DeadlineInfoProvider {
       earliestNeededMessageIndex =
         this.underlyingCalls[this.committedCallIndex!].nextMessageToSend;
     }
+    if (earliestNeededMessageIndex <= this.firstNeededMessageIndex) {
+      return;
+    }
     for (
-      let messageIndex = this.writeBufferOffset;
+      let messageIndex = this.firstNeededMessageIndex;
       messageIndex < earliestNeededMessageIndex;
       messageIndex++
     ) {
@@ -385,11 +395,18 @@ export class RetryingCall implements Call, DeadlineInfoProvider {
           this.callNumber
         );
       }
+      // Release the message now, even if its slot is removed later
+      this.writeBuffer[messageIndex - this.writeBufferOffset] = {
+        entryType: 'FREED',
+        allocated: false,
+      };
     }
-    this.writeBuffer = this.writeBuffer.slice(
-      earliestNeededMessageIndex - this.writeBufferOffset
-    );
-    this.writeBufferOffset = earliestNeededMessageIndex;
+    this.firstNeededMessageIndex = earliestNeededMessageIndex;
+    const freedCount = earliestNeededMessageIndex - this.writeBufferOffset;
+    if (freedCount * 2 >= this.writeBuffer.length) {
+      this.writeBuffer = this.writeBuffer.slice(freedCount);
+      this.writeBufferOffset = earliestNeededMessageIndex;
+    }
   }
 
   private commitCall(index: number) {

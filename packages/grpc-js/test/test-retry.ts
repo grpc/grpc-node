@@ -918,3 +918,63 @@ describe('Transparent retries for queued HTTP/2 streams', function () {
     assert.strictEqual(calls.receivedRequests.has('queued'), false);
   });
 });
+
+describe('Client streaming with many queued writes', () => {
+  let server: grpc.Server;
+  let port: number;
+
+  before(done => {
+    server = new grpc.Server();
+    server.addService(EchoService.service, {
+      echoClientStream: (
+        call: grpc.ServerReadableStream<any, any>,
+        callback: grpc.sendUnaryData<any>
+      ) => {
+        let count = 0;
+        let inOrder = true;
+        call.on('data', message => {
+          inOrder = inOrder && message.value2 === count;
+          count += 1;
+        });
+        call.on('end', () => {
+          callback(null, { value: String(inOrder), value2: count });
+        });
+      },
+    });
+    server.bindAsync(
+      'localhost:0',
+      grpc.ServerCredentials.createInsecure(),
+      (error, portNumber) => {
+        port = portNumber;
+        done(error);
+      }
+    );
+  });
+
+  after(() => {
+    server.forceShutdown();
+  });
+
+  // The second limit is reached part way through, which commits the call
+  for (const bufferSize of [1 << 20, 1000]) {
+    it(`Should send all messages in order with a ${bufferSize} byte buffer`, done => {
+      const client = new EchoService(
+        `localhost:${port}`,
+        grpc.credentials.createInsecure(),
+        { 'grpc.per_rpc_retry_buffer_size': bufferSize }
+      );
+      const call = client.echoClientStream(
+        (error: grpc.ServiceError, response: any) => {
+          client.close();
+          assert.ifError(error);
+          assert.deepStrictEqual(response, { value: 'true', value2: 5000 });
+          done();
+        }
+      );
+      for (let i = 0; i < 5000; i++) {
+        call.write({ value: 'test value', value2: i });
+      }
+      call.end();
+    });
+  }
+});
