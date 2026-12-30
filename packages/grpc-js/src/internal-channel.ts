@@ -632,7 +632,6 @@ export class InternalChannel {
 
   private enterIdle() {
     this.resolvingLoadBalancer.destroy();
-    this.updateState(ConnectivityState.IDLE);
     this.currentPicker = new QueuePicker(this.resolvingLoadBalancer);
     if (this.idleTimer) {
       clearTimeout(this.idleTimer);
@@ -642,6 +641,8 @@ export class InternalChannel {
       clearInterval(this.callRefTimer);
       this.callRefTimer = null;
     }
+    // A watcher may synchronously reconnect and start a new idle timer.
+    this.updateState(ConnectivityState.IDLE);
   }
 
   private startIdleTimeout(timeoutMs: number) {
@@ -863,7 +864,7 @@ export class InternalChannel {
 
   getConnectivityState(tryToConnect: boolean) {
     const connectivityState = this.connectivityState;
-    if (tryToConnect) {
+    if (tryToConnect && connectivityState !== ConnectivityState.SHUTDOWN) {
       this.resolvingLoadBalancer.exitIdle();
       this.lastActivityTimestamp = Date.now();
       this.maybeStartIdleTimer();

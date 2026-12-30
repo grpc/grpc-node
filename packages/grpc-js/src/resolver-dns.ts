@@ -52,7 +52,7 @@ const DEFAULT_MIN_TIME_BETWEEN_RESOLUTIONS_MS = 30_000;
  */
 class DnsResolver implements Resolver {
   private readonly ipResult: Endpoint[] | null;
-  private readonly dnsHostname: string | null;
+  readonly dnsHostname: string | null;
   private readonly port: number | null;
   /**
    * Minimum time between resolutions, measured as the time between starting
@@ -189,10 +189,12 @@ class DnsResolver implements Resolver {
        * revert to an effectively blank one. */
       this.latestLookupResult = null;
       const hostname: string = this.dnsHostname;
-      this.pendingLookupPromise = this.lookup(hostname);
-      this.pendingLookupPromise.then(
+      const lookupPromise = this.lookup(hostname);
+      this.pendingLookupPromise = lookupPromise;
+      lookupPromise.then(
         addressList => {
-          if (this.pendingLookupPromise === null) {
+          // A new lookup may already be pending after destroy() and reuse.
+          if (this.pendingLookupPromise !== lookupPromise) {
             return;
           }
           this.pendingLookupPromise = null;
@@ -222,7 +224,7 @@ class DnsResolver implements Resolver {
           this.handleHealthStatus(healthStatus);
         },
         err => {
-          if (this.pendingLookupPromise === null) {
+          if (this.pendingLookupPromise !== lookupPromise) {
             return;
           }
           trace(
@@ -247,10 +249,11 @@ class DnsResolver implements Resolver {
         /* We handle the TXT query promise differently than the others because
          * the name resolution attempt as a whole is a success even if the TXT
          * lookup fails */
-        this.pendingTxtPromise = this.resolveTxt(hostname);
-        this.pendingTxtPromise.then(
+        const txtPromise = this.resolveTxt(hostname);
+        this.pendingTxtPromise = txtPromise;
+        txtPromise.then(
           txtRecord => {
-            if (this.pendingTxtPromise === null) {
+            if (this.pendingTxtPromise !== txtPromise) {
               return;
             }
             this.pendingTxtPromise = null;
@@ -286,14 +289,11 @@ class DnsResolver implements Resolver {
               );
             }
           },
-          err => {
-            /* If TXT lookup fails we should do nothing, which means that we
-             * continue to use the result of the most recent successful lookup,
-             * or the default null config object if there has never been a
-             * successful lookup. We do not set the latestServiceConfigError
-             * here because that is specifically used for response validation
-             * errors. We still need to handle this error so that it does not
-             * bubble up as an unhandled promise rejection. */
+          () => {
+            // Keep the last service config, but allow the next lookup to refresh it.
+            if (this.pendingTxtPromise === txtPromise) {
+              this.pendingTxtPromise = null;
+            }
           }
         );
       }
@@ -432,6 +432,11 @@ class DnsResolver implements Resolver {
   static getDefaultAuthority(target: GrpcUri): string {
     return target.path;
   }
+}
+
+/** Exclude IP literals and targets that failed to parse. */
+export function isDnsNameResolver(resolver: Resolver): boolean {
+  return resolver instanceof DnsResolver && resolver.dnsHostname !== null;
 }
 
 /**

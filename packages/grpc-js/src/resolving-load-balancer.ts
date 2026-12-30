@@ -28,6 +28,7 @@ import {
 } from './service-config';
 import { ConnectivityState } from './connectivity-state';
 import { CallConfig, CHANNEL_ARGS_CONFIG_SELECTOR_KEY, ConfigSelector, createResolver, Resolver } from './resolver';
+import { isDnsNameResolver } from './resolver-dns';
 import { Picker, UnavailablePicker, QueuePicker } from './picker';
 import { BackoffOptions, BackoffTimeout } from './backoff-timeout';
 import { Status } from './constants';
@@ -285,6 +286,12 @@ export class ResolvingLoadBalancer implements LoadBalancer {
   ): boolean {
     this.backoffTimeout.stop();
     this.backoffTimeout.reset();
+    if (!endpointList.ok && isDnsNameResolver(this.innerResolver)) {
+      // pick_first accepts errors without requesting another lookup. Request
+      // one on the resolver's backoff before updating the child policy so a
+      // synchronous close() from a state watcher cancels the retry.
+      this.innerResolver.updateResolution();
+    }
     let resultAccepted = true;
     let workingServiceConfig: ServiceConfig | null = null;
     if (serviceConfig === null) {
@@ -335,6 +342,8 @@ export class ResolvingLoadBalancer implements LoadBalancer {
 
   private updateResolution() {
     this.innerResolver.updateResolution();
+    // A CONNECTING watcher can synchronously close the channel and stop this timer.
+    this.backoffTimeout.runOnce();
     if (this.currentState === ConnectivityState.IDLE) {
       /* this.latestChildPicker is initialized as new QueuePicker(this), which
        * is an appropriate value here if the child LB policy is unset.
@@ -342,7 +351,6 @@ export class ResolvingLoadBalancer implements LoadBalancer {
        * triggers something. */
       this.updateState(ConnectivityState.CONNECTING, this.latestChildPicker, this.latestChildErrorMessage);
     }
-    this.backoffTimeout.runOnce();
   }
 
   private updateState(connectivityState: ConnectivityState, picker: Picker, errorMessage: string | null) {
