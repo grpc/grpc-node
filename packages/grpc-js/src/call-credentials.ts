@@ -41,6 +41,21 @@ export interface OldOAuth2Client {
   ) => void;
 }
 
+// google-auth-library v10 returns Fetch Headers instead of a plain object.
+interface FetchHeaders {
+  forEach(callback: (value: string, key: string) => void): void;
+}
+
+interface RequestHeadersClient {
+  getRequestHeaders: (url?: string) => Promise<RequestHeaders>;
+}
+
+type RequestHeaders = { [index: string]: string } | FetchHeaders;
+
+function isFetchHeaders(headers: RequestHeaders): headers is FetchHeaders {
+  return typeof headers.forEach === 'function';
+}
+
 export interface CurrentOAuth2Client {
   getRequestHeaders: (url?: string) => Promise<{ [index: string]: string }>;
 }
@@ -48,8 +63,8 @@ export interface CurrentOAuth2Client {
 export type OAuth2Client = OldOAuth2Client | CurrentOAuth2Client;
 
 function isCurrentOauth2Client(
-  client: OAuth2Client
-): client is CurrentOAuth2Client {
+  client: OldOAuth2Client | RequestHeadersClient
+): client is RequestHeadersClient {
   return (
     'getRequestHeaders' in client &&
     typeof client.getRequestHeaders === 'function'
@@ -101,10 +116,16 @@ export abstract class CallCredentials {
    * @return The resulting CallCredentials object.
    */
   static createFromGoogleCredential(
+    googleCredentials: OldOAuth2Client | RequestHeadersClient
+  ): CallCredentials;
+  static createFromGoogleCredential(
     googleCredentials: OAuth2Client
+  ): CallCredentials;
+  static createFromGoogleCredential(
+    googleCredentials: OldOAuth2Client | RequestHeadersClient
   ): CallCredentials {
     return CallCredentials.createFromMetadataGenerator((options, callback) => {
-      let getHeaders: Promise<{ [index: string]: string }>;
+      let getHeaders: Promise<RequestHeaders>;
       if (isCurrentOauth2Client(googleCredentials)) {
         getHeaders = googleCredentials.getRequestHeaders(options.service_url);
       } else {
@@ -128,8 +149,12 @@ export abstract class CallCredentials {
       getHeaders.then(
         headers => {
           const metadata = new Metadata();
-          for (const key of Object.keys(headers)) {
-            metadata.add(key, headers[key]);
+          if (isFetchHeaders(headers)) {
+            headers.forEach((value, key) => metadata.add(key, value));
+          } else {
+            for (const key of Object.keys(headers)) {
+              metadata.add(key, headers[key]);
+            }
           }
           callback(null, metadata);
         },

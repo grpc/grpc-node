@@ -20,6 +20,8 @@ import * as assert from 'assert';
 import {
   CallCredentials,
   CallMetadataGenerator,
+  CurrentOAuth2Client,
+  OAuth2Client,
   isEmptyCallCredentials,
 } from '../src/call-credentials';
 import { ConnectivityState } from '../src/connectivity-state';
@@ -50,6 +52,49 @@ const generateWithError: CallMetadataGenerator = (options, cb) =>
 // Tests
 
 describe('CallCredentials', () => {
+  describe('createFromGoogleCredential', () => {
+    const options = { method_name: 'test', service_url: 'https://example.com' };
+
+    it('should copy headers from a plain object', async () => {
+      const client: CurrentOAuth2Client = {
+        getRequestHeaders: async () => ({
+          Authorization: 'Bearer test',
+          forEach: 'value',
+        }),
+      };
+      // Existing clients can still index the result after narrowing OAuth2Client.
+      async function getAuthorization(auth: OAuth2Client): Promise<string> {
+        if ('getRequestHeaders' in auth) {
+          return (await auth.getRequestHeaders()).Authorization;
+        }
+        throw new Error('Expected a client with getRequestHeaders');
+      }
+      assert.strictEqual(await getAuthorization(client), 'Bearer test');
+      const credentials = CallCredentials.createFromGoogleCredential(client);
+      const metadata = await credentials.generateMetadata(options);
+      assert.deepStrictEqual(metadata.get('authorization'), ['Bearer test']);
+      assert.deepStrictEqual(metadata.get('foreach'), ['value']);
+    });
+
+    it('should copy Fetch headers', async function () {
+      if (typeof Headers === 'undefined') {
+        this.skip();
+      }
+      const credentials = CallCredentials.createFromGoogleCredential({
+        getRequestHeaders: async (): Promise<
+          Headers | Record<string, string>
+        > =>
+          new Headers({
+            Authorization: 'Bearer test',
+            'x-goog-user-project': 'project',
+          }),
+      });
+      const metadata = await credentials.generateMetadata(options);
+      assert.deepStrictEqual(metadata.get('authorization'), ['Bearer test']);
+      assert.deepStrictEqual(metadata.get('x-goog-user-project'), ['project']);
+    });
+  });
+
   describe('createFromMetadataGenerator', () => {
     it('should accept a metadata generator', () => {
       assert.doesNotThrow(() =>
