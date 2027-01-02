@@ -33,7 +33,7 @@ import { Status } from "./constants";
 import { BackoffTimeout } from "./backoff-timeout";
 import { ConnectivityState } from "./connectivity-state";
 
-const loadedOrcaProto: OrcaProtoGrpcType | null = null;
+let loadedOrcaProto: OrcaProtoGrpcType | null = null;
 function loadOrcaProto(): OrcaProtoGrpcType {
   if (loadedOrcaProto) {
     return loadedOrcaProto;
@@ -53,7 +53,10 @@ function loadOrcaProto(): OrcaProtoGrpcType {
       `${__dirname}/../../proto/protoc-gen-validate`
     ],
   });
-  return loadPackageDefinition(loadedProto) as unknown as OrcaProtoGrpcType;
+  loadedOrcaProto = loadPackageDefinition(
+    loadedProto
+  ) as unknown as OrcaProtoGrpcType;
+  return loadedOrcaProto;
 }
 
 /**
